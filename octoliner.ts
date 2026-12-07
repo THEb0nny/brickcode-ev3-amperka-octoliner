@@ -51,7 +51,6 @@ namespace sensors {
     const IIC_ACTUAL_OFFSET = 42592;
     const IIC_STATUS_OFFSET = 42608;
     const IIC_IOCTL_SETUP = 0xc04c6905;
-    const IIC_IOCTL_SET = 0xc02c6906;
     const IIC_DATA_READY = 0x08;
     const IIC_WRITE_REQUEST = 0x10;
 
@@ -124,14 +123,15 @@ namespace sensors {
 
         /**
          * Wakes up the EV3 kernel I2C driver (d_iic.c).
-         * Waits for initial EV3 port detection (~1.5s), ensures CONN_NXT_IIC mode is active,
-         * and issues IIC_SET (0xc02c6906, SetupLng=0, PollLng=0) to jump directly out of
-         * autodetection / IIC_SETUP_WAIT into IIC_WAITING without corrupting the sensor.
+         * Waits for kernel sensor autodetection (~960ms detect + ~3.9s scan = ~4.9s, so 5.5s)
+         * so IicPort[Port].Initialised == 1, then toggles port mode to transition
+         * the driver out of IIC_SETUP_WAIT into IIC_WAITING.
+         * Throttled so active scanning loops are not reset mid-scan.
          */
         private wakeDriver(force: boolean = false) {
             const uptime = control.millis();
-            if (uptime < 1800) {
-                pause(1800 - uptime);
+            if (uptime < 5500) {
+                pause(5500 - uptime);
             }
 
             const now = control.millis();
@@ -140,23 +140,15 @@ namespace sensors {
             }
             this._lastWakeTime = now;
 
-            // Ensure port is switched to IIC mode even on hot-plug or initial boot
+            // In d_iic.c, Device1Ioctl only transitions out of IIC_SETUP_WAIT when
+            // IicPort[Port].Initialised == 1 AND Mode != (*pDevCon).Mode[Port].
+            // Because Mode defaults to 0, setting mode 0 is a no-op unless we toggle to 1 and back.
             this.realMode = -1;
             this._setMode(1);
-            pause(40);
+            pause(50);
             this.realMode = -1;
             this._setMode(0);
-            pause(40);
-
-            // Force d_iic state machine directly out of autodetect / IIC_SETUP_WAIT -> IIC_WAITING
-            const mm = this.ensureI2cMmap();
-            if (mm) {
-                const iicStr = control.createBuffer(44);
-                iicStr.setNumber(NumberFormat.Int8LE, 0, this._port);
-                mm.ioctl(IIC_IOCTL_SET, iicStr);
-                pause(40);
-                mm.setNumber(NumberFormat.UInt8LE, IIC_STATUS_OFFSET + this._port, 0);
-            }
+            pause(100);
         }
 
         /**
@@ -171,10 +163,8 @@ namespace sensors {
 
         /**
          * Executes a synchronous single-shot (Repeat = 1) I2C transaction via /dev/lms_iic.
-         * Issues IIC_IOCTL_SETUP exactly once, waits for IIC_DATA_READY (0x08), and reads the
-         * wire-order bytes directly from the kernel ring buffer Raw[port][Actual[port]]
-         * (calling IIC_IOCTL_SETUP a second time when Status == 0x08 would zero InBuffer and
-         * re-trigger a duplicate transfer inside d_iic.c).
+         * Issues IIC_IOCTL_SETUP exactly once, waits for IIC_DATA_READY (0x08) and an updated
+         * Actual ring-buffer index, and reads wire-order bytes directly from Raw[port][Actual].
          */
         private syncTransaction(addr: number, writeBuf: number[], readLen: number): number[] {
             const mm = this.ensureI2cMmap();
@@ -202,8 +192,9 @@ namespace sensors {
                     if ((status & IIC_DATA_READY) !== 0 || status === 0) break;
                 }
             }
-            // Clear any leftover IIC_WRITE_REQUEST / IIC_DATA_READY before loading new transfer
+            // Clear any leftover status bits and snapshot Actual ring index before launching transfer
             mm.setNumber(NumberFormat.UInt8LE, statusOff, 0);
+            const prevActual = mm.getNumber(NumberFormat.UInt16LE, IIC_ACTUAL_OFFSET + (this._port * 2));
 
             const i2cData = control.createBuffer(74);
             i2cData.setNumber(NumberFormat.Int8LE, 4, this._port); // IICDat.Port
@@ -221,13 +212,13 @@ namespace sensors {
             // Start transaction (single ioctl call only)
             mm.ioctl(IIC_IOCTL_SETUP, i2cData);
 
-            // Wait for IIC_DATA_READY (0x08) and read directly from Raw[port][Actual[port]]
-            for (let t = 0; t < 60; t++) {
-                pause(2);
+            // Wait for IIC_DATA_READY (0x08) with fresh Actual index and read Raw[port][Actual]
+            for (let t = 0; t < 40; t++) {
+                pause(4);
                 status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
                 this._lastStatus = status;
-                if ((status & IIC_DATA_READY) !== 0) {
-                    const idx = mm.getNumber(NumberFormat.UInt16LE, IIC_ACTUAL_OFFSET + (this._port * 2));
+                const idx = mm.getNumber(NumberFormat.UInt16LE, IIC_ACTUAL_OFFSET + (this._port * 2));
+                if ((status & IIC_DATA_READY) !== 0 && (idx !== prevActual || t >= 3)) {
                     const safeIdx = (idx >= 0 && idx < 300) ? idx : 0;
                     const rawOff = IIC_RAW_OFFSET + (9600 * this._port) + (32 * safeIdx);
                     const out: number[] = [];
@@ -346,25 +337,8 @@ namespace sensors {
             }
             this._initAttemptTime = now;
 
-            this.wakeDriver();
             control.dmesg(`Octoliner ensureInit on port ${this.port()}`);
-
-            // Try configured 7-bit address first, then candidates:
-            // 42 (standard 7-bit shifted inside davinci-iic.c), 84, 66, 132
-            const candidates = [this._wireAddress, 42, 84, 66, 132];
-            let found = false;
-            for (let i = 0; i < candidates.length; i++) {
-                if (i > 0 && candidates[i] === this._wireAddress) continue;
-                if (this.probeWireAddress(candidates[i])) {
-                    this._wireAddress = candidates[i];
-                    found = true;
-                    break;
-                }
-            }
-
-            if (found) {
-                this.initHardware();
-            }
+            this.quickConnect(false);
         }
 
         /**
@@ -432,6 +406,26 @@ namespace sensors {
         }
 
         /**
+         * Probes only the common Octoliner addresses (42, 84, 66, 132) without scanning 1..127.
+         * Returns the responding address or -1 if none found.
+         */
+        public quickConnect(forceWake: boolean = true): number {
+            this.wakeDriver(forceWake);
+            const quickAddrs = [this._wireAddress, 42, 84, 66, 132];
+            for (let i = 0; i < quickAddrs.length; i++) {
+                const wire = quickAddrs[i];
+                if (i > 0 && wire === this._wireAddress) continue;
+                if (this.probeWireAddress(wire)) {
+                    this._wireAddress = wire;
+                    this._address = wire;
+                    this.initHardware();
+                    return this._address;
+                }
+            }
+            return -1;
+        }
+
+        /**
          * Scans I2C addresses 1..127 on this port and returns the first responding address, or -1 if none found.
          */
         //% blockId=octoliner_scan_address
@@ -440,20 +434,10 @@ namespace sensors {
         //% group="Configuration" weight=5
         //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
         public scanAddress(): number {
-            this.wakeDriver(true);
             control.dmesg(`Octoliner scanning I2C addresses on port ${this.port()}`);
 
-            // Test most likely addresses first (davinci-iic.c shifts addr << 1):
-            const quickAddrs = [42, 84, 66, 132];
-            for (let i = 0; i < quickAddrs.length; i++) {
-                const wire = quickAddrs[i];
-                if (this.probeWireAddress(wire)) {
-                    this._wireAddress = wire;
-                    this._address = wire;
-                    this.initHardware();
-                    return this._address;
-                }
-            }
+            const quick = this.quickConnect(true);
+            if (quick > 0) return quick;
 
             // Scan all 7-bit addresses (1..127) directly (davinci-iic.c performs addr << 1)
             for (let addr = 1; addr < 128; addr++) {

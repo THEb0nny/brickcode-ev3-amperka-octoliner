@@ -1,14 +1,14 @@
-// === OCTOLINER v0.2.3 SINGLE-IOCTL MMAP + IIC_SET DIAGNOSTIC ===
-// 1. Issues IIC_IOCTL_SETUP once and reads Raw[port][Actual] directly (eliminates zeroed
-//    InBuffer and duplicate background transfers from second ioctl call).
-// 2. Uses IIC_IOCTL_SET in wakeDriver to exit d_iic autodetect / IIC_SETUP_WAIT immediately.
+// === OCTOLINER v0.2.4 FAST CONNECT + CLEAN 5.5s WAKE DIAGNOSTIC ===
+// 1. Waits 5.5s once for d_iic autodetect completion (no IIC_IOCTL_SET interference).
+// 2. Single IIC_IOCTL_SETUP + prevActual check before reading Raw[port][Actual].
+// 3. Uses quickConnect() instead of scanning 1..127 so Port 4 and Port 1 respond in < 1s.
 
 const sensor = sensors.octoliner4; // TARGET: Port 4
 
-brick.showString("OCTOLINER v0.2.3 P4", 1);
+brick.showString("OCTOLINER v0.2.4 P4", 1);
 brick.showString("Wait EV3 I2C init...", 2);
 
-// Step 1: Probe 42 first (uses wakeDriver + IIC_SET cleanly), then configure PWM/IR LEDs
+// Step 1: Probe 42 after 5.5s boot wait + mode toggle, then configure PWM/IR LEDs
 const res42_slot = sensor.rawProbe(42, 0x11, -1); // CMD_SAY_SLOT -> expect 115,108,111,116
 const res42_uid = sensor.rawProbe(42, 0x00, -1);  // CMD_UID -> 4 bytes
 sensor.testLed(42);
@@ -18,10 +18,10 @@ brick.showString(`SLOT:${res42_slot}      `, 2);
 brick.showString(`UID:${res42_uid}       `, 3);
 brick.showString(`ADC4:${res42_adc}      `, 4);
 
-let foundAddr = sensor.scanAddress();
+let foundAddr = sensor.quickConnect(true);
 if (foundAddr <= 0) {
-    pause(800);
-    foundAddr = sensor.scanAddress();
+    pause(600);
+    foundAddr = sensor.quickConnect(true);
 }
 
 if (foundAddr > 0) {
@@ -41,13 +41,16 @@ if (foundAddr > 0) {
     brick.showString(`P4:${sensor.debugInfo()}`, 6);
     brick.showString("Try plug in Port 1...", 8);
 
+    let loopIdx = 0;
     while (true) {
-        const p1uid = sensor1.rawProbe(42, 0x00, -1, true);
+        const forceWake = (loopIdx % 6) === 0;
+        loopIdx++;
+        const p1uid = sensor1.rawProbe(42, 0x00, -1, forceWake);
         const p1adc = sensor1.rawProbe(42, 0x0C, 4, false);
         brick.showString(`P1 UID:[${p1uid}]    `, 9);
         brick.showString(`P1 ADC:[${p1adc}]    `, 10);
         if (p1uid !== "0,0,0,0" && p1uid !== "0,165,90,60" && p1uid !== "-1,-1,-1,-1" && p1uid !== "255,255,255,255") {
-            const p1Addr = sensor1.scanAddress();
+            const p1Addr = sensor1.quickConnect(false);
             brick.clearScreen();
             brick.showString(`OK! PORT 1 A=${p1Addr}`, 1);
             brick.showString(`UID:${p1uid}`, 2);
@@ -60,6 +63,6 @@ if (foundAddr > 0) {
                 pause(150);
             }
         }
-        pause(400);
+        pause(500);
     }
 }
