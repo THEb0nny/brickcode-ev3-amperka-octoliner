@@ -38,6 +38,7 @@ namespace sensors {
     const PIN_MAP = [4, 5, 6, 8, 7, 3, 2, 1]; // ADC pin mapping for channels 0..7 on STM32 MCU
 
     // Amperka GpioExpander / Octoliner I2C commands (i2cioCommands.h)
+    const CMD_UID = 0x00;
     const CMD_PORT_MODE_OUTPUT = 0x07;
     const CMD_DIGITAL_WRITE_HIGH = 0x09;
     const CMD_ANALOG_WRITE = 0x0B;
@@ -72,7 +73,8 @@ namespace sensors {
             this._sensitivity = 208;
             this._lastPosition = 0;
             this._address = OCTOLINER_I2C_ADDR;
-            this._wireAddress = OCTOLINER_I2C_ADDR << 1; // 84 = 42 << 1 (standard 8-bit I2C write address)
+            // EV3 kernel FIQ (davinci-iic.c) shifts iic->addr << 1 in TRANSFER_ADDR, so pass 7-bit address 42!
+            this._wireAddress = OCTOLINER_I2C_ADDR;
             this._failCount = 0;
             this._lastWakeTime = 0;
             this._initAttemptTime = 0;
@@ -237,13 +239,22 @@ namespace sensors {
         }
 
         /**
-         * Checks if the received byte array represents a NACK or invalid response.
+         * Sends a write-only command using readLen=1 so EV3 davinci-iic.c emits a real I2C STOP
+         * condition after the write phase (davinci-iic omits STOP when readLen=0, which stalls
+         * STM32 i2cio-firmware's HAL_I2C_ListenCpltCallback).
+         */
+        private sendWriteCmd(addr: number, writeBuf: number[]) {
+            this.syncTransaction(addr, writeBuf, 1);
+            pause(25);
+        }
+
+        /**
+         * Checks if the received byte array from ANALOG_READ represents a NACK or invalid response.
+         * Does NOT reject [0, 0] since valid bright-white ADC readings can be 0.
          */
         private isNackBytes(bytes: number[], pin: number): boolean {
             if (!bytes || bytes.length < 2) return true;
-            // Disconnected or idle driver (all 0x00):
-            if (bytes[0] === 0 && bytes[1] === 0) return true;
-            // Echoed TX buffer from d_iic.c when address NACKed:
+            // Echoed TX buffer from d_iic.c when address or read NACKed:
             if (bytes[0] === CMD_ANALOG_READ && bytes[1] === pin) return true;
             if (bytes[1] === CMD_ANALOG_READ && bytes[0] === pin) return true;
             // Floating bus or timeout (all 0xFF):
@@ -252,41 +263,52 @@ namespace sensors {
         }
 
         /**
-         * Probes a specific wire address with a test read. Returns true if device ACKs.
+         * Probes a specific 7-bit I2C address using CMD_UID (0x00, 4-byte response).
+         * Runs up to 3 attempts so the first transfer wakes STM32 out of its boot
+         * calibration loop and subsequent attempts read inside the fast main loop.
          */
         private probeWireAddress(addr: number): boolean {
-            const bytes = this.syncTransaction(addr, [CMD_ANALOG_READ, 4], 2);
-            return !this.isNackBytes(bytes, 4);
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const bytes = this.syncTransaction(addr, [CMD_UID], 4);
+                if (bytes && bytes.length === 4) {
+                    const allZero = (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0);
+                    const allFF = (bytes[0] === 0xFF && bytes[1] === 0xFF && bytes[2] === 0xFF && bytes[3] === 0xFF);
+                    if (!allZero && !allFF) {
+                        return true;
+                    }
+                }
+                pause(25);
+            }
+            return false;
         }
 
         /**
-         * Initializes sensor hardware: configures PWM frequency, enables IR illumination,
-         * sets sensitivity, and verifies ACK communication.
+         * Initializes sensor hardware: wakes STM32 out of boot loop, configures PWM frequency,
+         * enables IR illumination, sets sensitivity, and verifies ACK communication.
          */
         private initHardware() {
+            // Wake STM32 out of while (!recieveMessageFlag) boot ADC calibration loop
+            this.sendWriteCmd(this._wireAddress, [CMD_PWM_FREQ, 0x1F, 0x40]);
+            pause(25);
+
             // 1. Set PWM frequency (8000 Hz: 0x1F40)
-            this.syncTransaction(this._wireAddress, [CMD_PWM_FREQ, 0x1F, 0x40], 0);
-            pause(15);
+            this.sendWriteCmd(this._wireAddress, [CMD_PWM_FREQ, 0x1F, 0x40]);
 
             // 2. Turn on IR LED illumination pin (Pin 9)
             // Compatible with Octoliner v2 (OUTPUT HIGH) and v1 (PWM brightness):
-            this.syncTransaction(this._wireAddress, [CMD_PORT_MODE_OUTPUT, 0x02, 0x00], 0);
-            pause(15);
-            this.syncTransaction(this._wireAddress, [CMD_DIGITAL_WRITE_HIGH, 0x02, 0x00], 0);
-            pause(15);
+            this.sendWriteCmd(this._wireAddress, [CMD_PORT_MODE_OUTPUT, 0x02, 0x00]);
+            this.sendWriteCmd(this._wireAddress, [CMD_DIGITAL_WRITE_HIGH, 0x02, 0x00]);
             // In v1, IR LEDs are driven via PWM on pin 9 (65535 = full brightness)
-            this.syncTransaction(this._wireAddress, [CMD_ANALOG_WRITE, 9, 0xFF, 0xFF], 0);
-            pause(15);
+            this.sendWriteCmd(this._wireAddress, [CMD_ANALOG_WRITE, 9, 0xFF, 0xFF]);
 
             // 3. Set sensitivity via PWM on Pin 0 (0..65535)
             const val16 = (this._sensitivity << 8) | this._sensitivity;
-            this.syncTransaction(this._wireAddress, [CMD_ANALOG_WRITE, 0, (val16 >> 8) & 0xFF, val16 & 0xFF], 0);
-            pause(15);
+            this.sendWriteCmd(this._wireAddress, [CMD_ANALOG_WRITE, 0, (val16 >> 8) & 0xFF, val16 & 0xFF]);
 
             // 4. Verify communication with a test read
             if (this.probeWireAddress(this._wireAddress)) {
                 this._initialized = true;
-                control.dmesg(`Octoliner init success on port ${this.port()} at wire addr ${this._wireAddress}`);
+                control.dmesg(`Octoliner init success on port ${this.port()} at addr ${this._wireAddress}`);
             } else {
                 control.dmesg(`Octoliner init ACK failed on port ${this.port()}`);
             }
@@ -307,9 +329,9 @@ namespace sensors {
             this.wakeDriver();
             control.dmesg(`Octoliner ensureInit on port ${this.port()}`);
 
-            // Try configured wire address first, then standard candidates:
-            // 84 (42 << 1 standard write), 42 (raw 7-bit), 132 (0x42 << 1), 66 (raw 0x42)
-            const candidates = [this._wireAddress, 84, 42, 132, 66];
+            // Try configured 7-bit address first, then candidates:
+            // 42 (standard 7-bit shifted inside davinci-iic.c), 84, 66, 132
+            const candidates = [this._wireAddress, 42, 84, 66, 132];
             let found = false;
             for (let i = 0; i < candidates.length; i++) {
                 if (i > 0 && candidates[i] === this._wireAddress) continue;
@@ -342,8 +364,7 @@ namespace sensors {
             // Map 0..255 to 16-bit 0..65535: (val << 8) | val
             const val16 = (this._sensitivity << 8) | this._sensitivity;
             // ANALOG_WRITE command (0x0B): [command, pin(0), msb, lsb]
-            this.syncTransaction(this._wireAddress, [CMD_ANALOG_WRITE, 0, (val16 >> 8) & 0xFF, val16 & 0xFF], 0);
-            pause(15);
+            this.sendWriteCmd(this._wireAddress, [CMD_ANALOG_WRITE, 0, (val16 >> 8) & 0xFF, val16 & 0xFF]);
         }
 
         /**
@@ -361,8 +382,7 @@ namespace sensors {
             this.ensureInit();
             const b = Math.max(0, Math.min(255, value));
             const val16 = (b << 8) | b;
-            this.syncTransaction(this._wireAddress, [CMD_ANALOG_WRITE, 9, (val16 >> 8) & 0xFF, val16 & 0xFF], 0);
-            pause(15);
+            this.sendWriteCmd(this._wireAddress, [CMD_ANALOG_WRITE, 9, (val16 >> 8) & 0xFF, val16 & 0xFF]);
         }
 
         /**
@@ -377,17 +397,17 @@ namespace sensors {
         //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
         public setAddress(address: number) {
             this._address = address & 0x7F;
-            this._wireAddress = this._address << 1;
+            this._wireAddress = this._address;
             this._initialized = false;
         }
 
         /**
-         * Sets the raw 8-bit wire address directly and marks hardware ready for init.
-         * @param wireAddr 8-bit I2C wire address (0 to 255)
+         * Sets the raw address passed to d_iic directly and marks hardware ready for init.
+         * @param wireAddr address (0 to 255)
          */
         public setWireAddress(wireAddr: number) {
             this._wireAddress = wireAddr & 0xFF;
-            this._address = this._wireAddress >> 1;
+            this._address = this._wireAddress;
             this._initialized = false;
         }
 
@@ -403,24 +423,24 @@ namespace sensors {
             this.wakeDriver(true);
             control.dmesg(`Octoliner scanning I2C addresses on port ${this.port()}`);
 
-            // Test most likely addresses first:
-            const quickAddrs = [84, 42, 132, 66];
+            // Test most likely addresses first (davinci-iic.c shifts addr << 1):
+            const quickAddrs = [42, 84, 66, 132];
             for (let i = 0; i < quickAddrs.length; i++) {
                 const wire = quickAddrs[i];
                 if (this.probeWireAddress(wire)) {
                     this._wireAddress = wire;
-                    this._address = wire > 127 ? (wire >> 1) : wire;
+                    this._address = wire;
                     this.initHardware();
                     return this._address;
                 }
             }
 
-            // Scan all 7-bit addresses (1..127) shifted (standard I2C wire address)
+            // Scan all 7-bit addresses (1..127) directly (davinci-iic.c performs addr << 1)
             for (let addr = 1; addr < 128; addr++) {
-                if (this.probeWireAddress(addr << 1)) {
-                    control.dmesg(`Octoliner found responding 7-bit address: ${addr} (wire ${addr << 1})`);
+                if (this.probeWireAddress(addr)) {
+                    control.dmesg(`Octoliner found responding 7-bit address: ${addr}`);
                     this._address = addr;
-                    this._wireAddress = addr << 1;
+                    this._wireAddress = addr;
                     this.initHardware();
                     return addr;
                 }
@@ -437,18 +457,15 @@ namespace sensors {
         }
 
         /**
-         * Raw synchronous I2C probe using single-shot Repeat=1 transactions: sends command bytes
-         * to the given wire address and returns the two received bytes as "b0,b1" WITHOUT NACK filtering.
-         * @param wireAddr wire address (0–255) to probe
-         * @param cmd0 first command byte to send (default CMD_ANALOG_READ = 0x0C)
-         * @param cmd1 second command byte to send (default pin 4)
+         * Raw synchronous I2C probe using Repeat=1 and readLen=4 (ensures STOP after write
+         * and drains STM32 4-byte Tx buffer).
          */
         public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4): string {
             this.wakeDriver();
-            const bytes = this.syncTransaction(wireAddr, [cmd0, cmd1], 2);
-            const b0 = bytes.length > 0 ? bytes[0] : -1;
-            const b1 = bytes.length > 1 ? bytes[1] : -1;
-            return `${b0},${b1}`;
+            const writeBuf = cmd0 === 0 ? [0] : [cmd0, cmd1];
+            const bytes = this.syncTransaction(wireAddr, writeBuf, 4);
+            if (!bytes || bytes.length < 4) return "-1,-1,-1,-1";
+            return `${bytes[0]},${bytes[1]},${bytes[2]},${bytes[3]}`;
         }
 
         /**
@@ -459,29 +476,26 @@ namespace sensors {
         }
 
         /**
-         * Direct hardware initialization attempt for a given wire address using Repeat=1 transactions.
-         * Tries to turn on the IR illumination LED (Pin 9) and configure PWM.
+         * Direct hardware initialization attempt using write commands with readLen=1 (emits STOP!).
          * If the device ACKs, the red LED on the board physically lights up!
-         * @param wireAddr wire address (default is current _wireAddress)
+         * @param wireAddr 7-bit address (default is current _wireAddress, 42)
          */
         public testLed(wireAddr: number = -1) {
             const addr = wireAddr < 0 ? this._wireAddress : wireAddr;
             this.wakeDriver();
+            // Wake STM32 out of boot calibration loop first
+            this.sendWriteCmd(addr, [CMD_PWM_FREQ, 0x1F, 0x40]);
+            pause(25);
             // 1. PWM frequency 8000 Hz: [CMD_PWM_FREQ, 0x1F, 0x40]
-            this.syncTransaction(addr, [CMD_PWM_FREQ, 0x1F, 0x40], 0);
-            pause(15);
+            this.sendWriteCmd(addr, [CMD_PWM_FREQ, 0x1F, 0x40]);
             // 2. Set Pin 9 OUTPUT HIGH:
-            this.syncTransaction(addr, [CMD_PORT_MODE_OUTPUT, 0x02, 0x00], 0);
-            pause(15);
-            this.syncTransaction(addr, [CMD_DIGITAL_WRITE_HIGH, 0x02, 0x00], 0);
-            pause(15);
+            this.sendWriteCmd(addr, [CMD_PORT_MODE_OUTPUT, 0x02, 0x00]);
+            this.sendWriteCmd(addr, [CMD_DIGITAL_WRITE_HIGH, 0x02, 0x00]);
             // 3. Set Pin 9 PWM full brightness (65535):
-            this.syncTransaction(addr, [CMD_ANALOG_WRITE, 9, 0xFF, 0xFF], 0);
-            pause(15);
+            this.sendWriteCmd(addr, [CMD_ANALOG_WRITE, 9, 0xFF, 0xFF]);
             // 4. Set sensitivity (Pin 0):
             const val16 = (this._sensitivity << 8) | this._sensitivity;
-            this.syncTransaction(addr, [CMD_ANALOG_WRITE, 0, (val16 >> 8) & 0xFF, val16 & 0xFF], 0);
-            pause(15);
+            this.sendWriteCmd(addr, [CMD_ANALOG_WRITE, 0, (val16 >> 8) & 0xFF, val16 & 0xFF]);
         }
 
         /**
@@ -513,15 +527,20 @@ namespace sensors {
             this.ensureInit();
             const pin = PIN_MAP[channel & 7];
 
-            // Request ADC channel reading (wire order: MSB in bytes[0], LSB in bytes[1])
-            const bytes = this.syncTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 2);
+            // Request ADC channel reading with readLen=4 to drain aTxBuffer cleanly
+            let bytes = this.syncTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 4);
             if (this.isNackBytes(bytes, pin)) {
-                this._failCount++;
-                if (this._failCount > 10) {
-                    this._initialized = false;
-                    this._failCount = 0;
+                // Retry once in case STM32 just executed its periodic ADC calibration
+                pause(15);
+                bytes = this.syncTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 4);
+                if (this.isNackBytes(bytes, pin)) {
+                    this._failCount++;
+                    if (this._failCount > 10) {
+                        this._initialized = false;
+                        this._failCount = 0;
+                    }
+                    return -1;
                 }
-                return -1;
             }
 
             this._failCount = 0;
