@@ -218,7 +218,7 @@ namespace sensors {
                 status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
                 this._lastStatus = status;
                 const idx = mm.getNumber(NumberFormat.UInt16LE, IIC_ACTUAL_OFFSET + (this._port * 2));
-                if ((status & IIC_DATA_READY) !== 0 && (idx !== prevActual || t >= 3)) {
+                if ((status & IIC_DATA_READY) !== 0 && idx !== prevActual) {
                     const safeIdx = (idx >= 0 && idx < 300) ? idx : 0;
                     const rawOff = IIC_RAW_OFFSET + (9600 * this._port) + (32 * safeIdx);
                     const out: number[] = [];
@@ -266,24 +266,52 @@ namespace sensors {
         }
 
         /**
-         * Probes a specific 7-bit I2C address using CMD_UID (0x00, 4-byte response).
-         * Pads write payload to 4 bytes so d_iic.c cannot confuse stale data_package[1..3]
-         * bytes with a genuine STM32 response when NACKed.
+         * Split write/read transaction (Variant 1):
+         * Step 1 writes writeBuf with readLen=4 so davinci-iic.c emits a real STOP condition.
+         * Step 2 pauses 10ms for STM32 main() to finish prepareAnswer() + EnableListen_IT, then
+         * issues a read-only transaction (writeBuf = [], readLen = 4) when requested or on NACK echo.
+         */
+        private splitTransaction(addr: number, writeBuf: number[], readLen: number, echoCheckPin: number = -1, alwaysSplit: boolean = false): number[] {
+            const res1 = this.syncTransaction(addr, writeBuf, readLen);
+            const isReadEcho = echoCheckPin >= 0 && res1 && res1.length >= 2 && res1[0] === CMD_ANALOG_READ && res1[1] === echoCheckPin;
+            const isPadEcho = writeBuf.length >= 4 && res1 && res1.length >= 4 &&
+                res1[0] === writeBuf[0] && res1[1] === writeBuf[1] && res1[2] === writeBuf[2] && res1[3] === writeBuf[3];
+            if (alwaysSplit || !res1 || res1.length < readLen || isReadEcho || isPadEcho) {
+                pause(10);
+                const res2 = this.syncTransaction(addr, [], readLen);
+                if (res2 && res2.length === readLen) {
+                    return res2;
+                }
+            }
+            return res1;
+        }
+
+        /**
+         * Validates a 4-byte CMD_UID response, rejecting empty-port zeros, all-0xFF, and write echoes.
+         */
+        private isValidUid(bytes: number[]): boolean {
+            if (!bytes || bytes.length !== 4) return false;
+            if (bytes[0] === 0 || bytes[0] === 0xFF) return false;
+            const allFF = (bytes[0] === 0xFF && bytes[1] === 0xFF && bytes[2] === 0xFF && bytes[3] === 0xFF);
+            const isEcho = (bytes[0] === CMD_UID && bytes[1] === 0xA5 && bytes[2] === 0x5A && bytes[3] === 0x3C);
+            return !allFF && !isEcho;
+        }
+
+        /**
+         * Probes a specific 7-bit I2C address via split write/read.
+         * Verifies STM32 i2cio-firmware via CMD_SAY_SLOT ("slot") or two identical non-zero UID reads.
          */
         private probeWireAddress(addr: number): boolean {
-            for (let attempt = 0; attempt < 3; attempt++) {
-                const bytes = this.syncTransaction(addr, [CMD_UID, 0xA5, 0x5A, 0x3C], 4);
-                if (bytes && bytes.length === 4) {
-                    const allZero = (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0);
-                    const allFF = (bytes[0] === 0xFF && bytes[1] === 0xFF && bytes[2] === 0xFF && bytes[3] === 0xFF);
-                    const isEcho = (bytes[0] === CMD_UID && bytes[1] === 0xA5 && bytes[2] === 0x5A && bytes[3] === 0x3C);
-                    if (!allZero && !allFF && !isEcho) {
-                        return true;
-                    }
-                }
-                pause(25);
+            const slot = this.splitTransaction(addr, [0x11, 0xA5, 0x5A, 0x3C], 4, -1, true);
+            if (slot && slot.length === 4 && slot[0] === 115 && slot[1] === 108 && slot[2] === 111 && slot[3] === 116) {
+                return true;
             }
-            return false;
+            const uid1 = this.splitTransaction(addr, [CMD_UID, 0xA5, 0x5A, 0x3C], 4, -1, true);
+            if (!this.isValidUid(uid1)) return false;
+            pause(5);
+            const uid2 = this.splitTransaction(addr, [CMD_UID, 0xA5, 0x5A, 0x3C], 4, -1, true);
+            return this.isValidUid(uid2) &&
+                uid1[0] === uid2[0] && uid1[1] === uid2[1] && uid1[2] === uid2[2] && uid1[3] === uid2[3];
         }
 
         /**
@@ -463,13 +491,13 @@ namespace sensors {
         }
 
         /**
-         * Raw synchronous I2C probe using Repeat=1 and readLen=4 (ensures STOP after write
-         * and drains STM32 4-byte Tx buffer). Pass cmd1 < 0 for 0-argument commands.
+         * Raw synchronous split I2C probe (write + 10ms pause + read). Pass cmd1 < 0 for 0-argument commands.
          */
         public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = false): string {
             this.wakeDriver(forceWake);
             const writeBuf = cmd1 < 0 ? [cmd0, 0xA5, 0x5A, 0x3C] : [cmd0, cmd1];
-            const bytes = this.syncTransaction(wireAddr, writeBuf, 4);
+            const echoPin = cmd0 === CMD_ANALOG_READ && cmd1 >= 0 ? cmd1 : -1;
+            const bytes = this.splitTransaction(wireAddr, writeBuf, 4, echoPin, true);
             if (!bytes || bytes.length < 4) return "-1,-1,-1,-1";
             return `${bytes[0]},${bytes[1]},${bytes[2]},${bytes[3]}`;
         }
@@ -521,10 +549,10 @@ namespace sensors {
             this.ensureInit();
             const pin = PIN_MAP[channel & 7];
 
-            // Request ADC channel reading with readLen=4 to drain aTxBuffer cleanly (up to 3 attempts)
+            // Request ADC channel reading with split write->10ms->read fallback (up to 3 attempts)
             let bytes: number[] = [];
             for (let attempt = 0; attempt < 3; attempt++) {
-                bytes = this.syncTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 4);
+                bytes = this.splitTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 4, pin, false);
                 if (!this.isNackBytes(bytes, pin)) {
                     break;
                 }

@@ -1,68 +1,54 @@
-// === OCTOLINER v0.2.4 FAST CONNECT + CLEAN 5.5s WAKE DIAGNOSTIC ===
-// 1. Waits 5.5s once for d_iic autodetect completion (no IIC_IOCTL_SET interference).
-// 2. Single IIC_IOCTL_SETUP + prevActual check before reading Raw[port][Actual].
-// 3. Uses quickConnect() instead of scanning 1..127 so Port 4 and Port 1 respond in < 1s.
+// === OCTOLINER v0.2.5 MINIMAL SPLIT WRITE/READ TEST (PORT 4 & PORT 1 ONLY) ===
+// Variant 1: Separates write+STOP and subsequent read-only transfer with a 10ms pause.
+// Strictly verifies STM32 response ("slot" or consistent non-zero UID) so an empty port
+// (SDA pulled LOW -> 0,0,0,0) cannot trigger a false positive. Checks Port 4 and Port 1 only.
 
-const sensor = sensors.octoliner4; // TARGET: Port 4
+const p4 = sensors.octoliner4;
+const p1 = sensors.octoliner1;
 
-brick.showString("OCTOLINER v0.2.4 P4", 1);
-brick.showString("Wait EV3 I2C init...", 2);
-
-// Step 1: Probe 42 after 5.5s boot wait + mode toggle, then configure PWM/IR LEDs
-const res42_slot = sensor.rawProbe(42, 0x11, -1); // CMD_SAY_SLOT -> expect 115,108,111,116
-const res42_uid = sensor.rawProbe(42, 0x00, -1);  // CMD_UID -> 4 bytes
-sensor.testLed(42);
-const res42_adc = sensor.rawProbe(42, 0x0C, 4);   // CMD_ANALOG_READ pin 4 -> 4 bytes
-
-brick.showString(`SLOT:${res42_slot}      `, 2);
-brick.showString(`UID:${res42_uid}       `, 3);
-brick.showString(`ADC4:${res42_adc}      `, 4);
-
-let foundAddr = sensor.quickConnect(true);
-if (foundAddr <= 0) {
-    pause(600);
-    foundAddr = sensor.quickConnect(true);
-}
-
-if (foundAddr > 0) {
-    brick.showString(`OK! P4 Addr=${foundAddr}      `, 1);
+function runLive(sensor: sensors.OctolinerSensor, portLabel: string, addr: number, slotStr: string, uidStr: string) {
+    brick.clearScreen();
+    brick.showString(`OK! ${portLabel} Addr=${addr}      `, 1);
+    brick.showString(`SLOT:${slotStr}      `, 2);
+    brick.showString(`UID:${uidStr}       `, 3);
     while (true) {
         const vals = sensor.readAllChannels();
-        brick.showString(`0-3:${vals[0]} ${vals[1]} ${vals[2]} ${vals[3]}        `, 6);
-        brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 7);
-        brick.showString(`Pos:${sensor.linePosition()}          `, 9);
-        brick.showString(`${sensor.debugInfo()}        `, 11);
+        brick.showString(`0-3:${vals[0]} ${vals[1]} ${vals[2]} ${vals[3]}        `, 5);
+        brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 6);
+        brick.showString(`Pos:${sensor.linePosition()}          `, 8);
+        brick.showString(`${sensor.debugInfo()}        `, 10);
         pause(150);
     }
-} else {
-    // Also test Port 1 live so user can move the cable to Port 1 without reflashing
-    const sensor1 = sensors.octoliner1;
-    brick.showString("NO ACK ON PORT 4!", 5);
-    brick.showString(`P4:${sensor.debugInfo()}`, 6);
-    brick.showString("Try plug in Port 1...", 8);
+}
 
-    let loopIdx = 0;
-    while (true) {
-        const forceWake = (loopIdx % 6) === 0;
-        loopIdx++;
-        const p1uid = sensor1.rawProbe(42, 0x00, -1, forceWake);
-        const p1adc = sensor1.rawProbe(42, 0x0C, 4, false);
-        brick.showString(`P1 UID:[${p1uid}]    `, 9);
-        brick.showString(`P1 ADC:[${p1adc}]    `, 10);
-        if (p1uid !== "0,0,0,0" && p1uid !== "0,165,90,60" && p1uid !== "-1,-1,-1,-1" && p1uid !== "255,255,255,255") {
-            const p1Addr = sensor1.quickConnect(false);
-            brick.clearScreen();
-            brick.showString(`OK! PORT 1 A=${p1Addr}`, 1);
-            brick.showString(`UID:${p1uid}`, 2);
-            while (true) {
-                const vals = sensor1.readAllChannels();
-                brick.showString(`0-3:${vals[0]} ${vals[1]} ${vals[2]} ${vals[3]}        `, 4);
-                brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 5);
-                brick.showString(`Pos:${sensor1.linePosition()}          `, 7);
-                brick.showString(`${sensor1.debugInfo()}        `, 9);
-                pause(150);
-            }
-        }
-        pause(500);
+brick.showString("OCTOLINER v0.2.5", 1);
+brick.showString("Wait 5.5s EV3 I2C...", 2);
+
+let cycle = 0;
+while (true) {
+    const forceWake = (cycle % 4) === 0;
+    cycle++;
+
+    // Probe Port 4 (split write -> 10ms -> read)
+    const s4 = p4.rawProbe(42, 0x11, -1, forceWake);
+    const u4 = p4.rawProbe(42, 0x00, -1, false);
+    brick.showString(`P4 S:${s4}        `, 3);
+    brick.showString(`P4 U:${u4}        `, 4);
+    const a4 = p4.quickConnect(false);
+    if (a4 > 0) {
+        runLive(p4, "PORT 4", a4, s4, u4);
     }
+
+    // Probe Port 1 (split write -> 10ms -> read)
+    const s1 = p1.rawProbe(42, 0x11, -1, forceWake);
+    const u1 = p1.rawProbe(42, 0x00, -1, false);
+    brick.showString(`P1 S:${s1}        `, 6);
+    brick.showString(`P1 U:${u1}        `, 7);
+    const a1 = p1.quickConnect(false);
+    if (a1 > 0) {
+        runLive(p1, "PORT 1", a1, s1, u1);
+    }
+
+    brick.showString("Waiting P4 or P1...   ", 9);
+    pause(500);
 }
