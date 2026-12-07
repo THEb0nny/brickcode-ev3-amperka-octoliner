@@ -47,8 +47,11 @@ namespace sensors {
 
     // EV3 /dev/lms_iic direct ioctl constants (from pxt-ev3/libs/core/input.ts and lms2012.h)
     const IIC_MMAP_SIZE = 42744;
+    const IIC_RAW_OFFSET = 4192;
+    const IIC_ACTUAL_OFFSET = 42592;
     const IIC_STATUS_OFFSET = 42608;
     const IIC_IOCTL_SETUP = 0xc04c6905;
+    const IIC_IOCTL_SET = 0xc02c6906;
     const IIC_DATA_READY = 0x08;
     const IIC_WRITE_REQUEST = 0x10;
 
@@ -121,15 +124,14 @@ namespace sensors {
 
         /**
          * Wakes up the EV3 kernel I2C driver (d_iic.c).
-         * Waits for kernel sensor autodetection (~3.9s for 3 retries of 0x01..0x50)
-         * so IicPort[Port].Initialised == 1, then toggles port mode to transition
-         * the driver out of IIC_SETUP_WAIT into IIC_WAITING.
-         * Throttled so active scanning loops are not reset mid-scan.
+         * Waits for initial EV3 port detection (~1.5s), ensures CONN_NXT_IIC mode is active,
+         * and issues IIC_SET (0xc02c6906, SetupLng=0, PollLng=0) to jump directly out of
+         * autodetection / IIC_SETUP_WAIT into IIC_WAITING without corrupting the sensor.
          */
         private wakeDriver(force: boolean = false) {
             const uptime = control.millis();
-            if (uptime < 4500) {
-                pause(4500 - uptime);
+            if (uptime < 1800) {
+                pause(1800 - uptime);
             }
 
             const now = control.millis();
@@ -138,15 +140,23 @@ namespace sensors {
             }
             this._lastWakeTime = now;
 
-            // In d_iic.c, Device1Ioctl only transitions out of IIC_SETUP_WAIT when
-            // IicPort[Port].Initialised == 1 AND Mode != (*pDevCon).Mode[Port].
-            // Because Mode defaults to 0, setting mode 0 is a no-op unless we toggle to 1 and back.
+            // Ensure port is switched to IIC mode even on hot-plug or initial boot
             this.realMode = -1;
             this._setMode(1);
-            pause(50);
+            pause(40);
             this.realMode = -1;
             this._setMode(0);
-            pause(100);
+            pause(40);
+
+            // Force d_iic state machine directly out of autodetect / IIC_SETUP_WAIT -> IIC_WAITING
+            const mm = this.ensureI2cMmap();
+            if (mm) {
+                const iicStr = control.createBuffer(44);
+                iicStr.setNumber(NumberFormat.Int8LE, 0, this._port);
+                mm.ioctl(IIC_IOCTL_SET, iicStr);
+                pause(40);
+                mm.setNumber(NumberFormat.UInt8LE, IIC_STATUS_OFFSET + this._port, 0);
+            }
         }
 
         /**
@@ -161,10 +171,10 @@ namespace sensors {
 
         /**
          * Executes a synchronous single-shot (Repeat = 1) I2C transaction via /dev/lms_iic.
-         * Unlike MakeCode's built-in transactionI2c (which hardcodes Repeat = 0 and keeps
-         * IIC_WRITE_REQUEST set permanently), Repeat = 1 returns cleanly to IIC_WAITING and
-         * delivers RdData with Result == 0 (OK) when completed.
-         * Uses negative RdLng (-readLen) so d_iic sets Reverse = 1 (preserving wire byte order).
+         * Issues IIC_IOCTL_SETUP exactly once, waits for IIC_DATA_READY (0x08), and reads the
+         * wire-order bytes directly from the kernel ring buffer Raw[port][Actual[port]]
+         * (calling IIC_IOCTL_SETUP a second time when Status == 0x08 would zero InBuffer and
+         * re-trigger a duplicate transfer inside d_iic.c).
          */
         private syncTransaction(addr: number, writeBuf: number[], readLen: number): number[] {
             const mm = this.ensureI2cMmap();
@@ -186,16 +196,14 @@ namespace sensors {
             let status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
             // Wait briefly if a prior transfer is still in flight (IIC_WRITE_REQUEST=0x10 without IIC_DATA_READY=0x08)
             if ((status & IIC_WRITE_REQUEST) !== 0 && (status & IIC_DATA_READY) === 0) {
-                for (let t = 0; t < 12; t++) {
-                    pause(5);
+                for (let t = 0; t < 15; t++) {
+                    pause(4);
                     status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
                     if ((status & IIC_DATA_READY) !== 0 || status === 0) break;
                 }
             }
             // Clear any leftover IIC_WRITE_REQUEST / IIC_DATA_READY before loading new transfer
-            if (mm.getNumber(NumberFormat.UInt8LE, statusOff) !== 0) {
-                mm.setNumber(NumberFormat.UInt8LE, statusOff, 0);
-            }
+            mm.setNumber(NumberFormat.UInt8LE, statusOff, 0);
 
             const i2cData = control.createBuffer(74);
             i2cData.setNumber(NumberFormat.Int8LE, 4, this._port); // IICDat.Port
@@ -203,41 +211,41 @@ namespace sensors {
             i2cData.setNumber(NumberFormat.Int16LE, 6, 0);         // IICDat.Time = 0
             const wrLen = Math.min(31, writeBuf.length);
             i2cData.setNumber(NumberFormat.Int8LE, 8, wrLen + 1);  // IICDat.WrLng
-            i2cData.setNumber(NumberFormat.UInt8LE, 9, addr & 0xFF); // IICDat.WrData[0] = wire address
+            i2cData.setNumber(NumberFormat.UInt8LE, 9, addr & 0xFF); // IICDat.WrData[0] = 7-bit address
             for (let i = 0; i < wrLen; i++) {
                 i2cData.setNumber(NumberFormat.UInt8LE, 10 + i, writeBuf[i] & 0xFF);
             }
             const rdLen = Math.min(32, Math.max(0, readLen));
             i2cData.setNumber(NumberFormat.Int8LE, 41, rdLen > 0 ? -rdLen : 0); // Reverse = 1 (wire order)
 
-            // Start transaction
+            // Start transaction (single ioctl call only)
             mm.ioctl(IIC_IOCTL_SETUP, i2cData);
-            this._lastIoctlResult = i2cData.getNumber(NumberFormat.Int32LE, 0);
 
-            // Wait for IIC_DATA_READY (0x08) and fetch result via ioctl
-            for (let t = 0; t < 30; t++) {
-                pause(5);
+            // Wait for IIC_DATA_READY (0x08) and read directly from Raw[port][Actual[port]]
+            for (let t = 0; t < 60; t++) {
+                pause(2);
                 status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
                 this._lastStatus = status;
-                if ((status & IIC_DATA_READY) !== 0 || t === 29) {
-                    mm.ioctl(IIC_IOCTL_SETUP, i2cData);
-                    const res = i2cData.getNumber(NumberFormat.Int32LE, 0);
-                    this._lastIoctlResult = res;
-                    if (res === 0) {
-                        const out: number[] = [];
-                        for (let i = 0; i < rdLen; i++) {
-                            out.push(i2cData.getNumber(NumberFormat.UInt8LE, 42 + i));
-                        }
-                        if (out.length >= 2) {
-                            this._lastBytes = [out[0], out[1]];
-                        } else if (out.length === 1) {
-                            this._lastBytes = [out[0], 0];
-                        }
-                        return out;
+                if ((status & IIC_DATA_READY) !== 0) {
+                    const idx = mm.getNumber(NumberFormat.UInt16LE, IIC_ACTUAL_OFFSET + (this._port * 2));
+                    const safeIdx = (idx >= 0 && idx < 300) ? idx : 0;
+                    const rawOff = IIC_RAW_OFFSET + (9600 * this._port) + (32 * safeIdx);
+                    const out: number[] = [];
+                    for (let i = 0; i < rdLen; i++) {
+                        out.push(mm.getNumber(NumberFormat.UInt8LE, rawOff + i));
                     }
+                    mm.setNumber(NumberFormat.UInt8LE, statusOff, 0);
+                    this._lastIoctlResult = 0;
+                    if (out.length >= 2) {
+                        this._lastBytes = [out[0], out[1]];
+                    } else if (out.length === 1) {
+                        this._lastBytes = [out[0], 0];
+                    }
+                    return out;
                 }
             }
 
+            mm.setNumber(NumberFormat.UInt8LE, statusOff, 0);
             this._lastIoctlResult = -2; // Timed out waiting for IIC_DATA_READY (0x08)
             return [];
         }
@@ -474,8 +482,8 @@ namespace sensors {
          * Raw synchronous I2C probe using Repeat=1 and readLen=4 (ensures STOP after write
          * and drains STM32 4-byte Tx buffer). Pass cmd1 < 0 for 0-argument commands.
          */
-        public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4): string {
-            this.wakeDriver();
+        public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = false): string {
+            this.wakeDriver(forceWake);
             const writeBuf = cmd1 < 0 ? [cmd0, 0xA5, 0x5A, 0x3C] : [cmd0, cmd1];
             const bytes = this.syncTransaction(wireAddr, writeBuf, 4);
             if (!bytes || bytes.length < 4) return "-1,-1,-1,-1";
