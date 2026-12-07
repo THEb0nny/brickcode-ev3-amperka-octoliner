@@ -44,10 +44,12 @@ namespace sensors {
     const CMD_ANALOG_READ = 0x0C;
     const CMD_PWM_FREQ = 0x0D;
 
-    // EV3 /dev/lms_iic direct ioctl constants (from pxt-ev3/libs/core/input.ts and d_iic.c)
+    // EV3 /dev/lms_iic direct ioctl constants (from pxt-ev3/libs/core/input.ts and lms2012.h)
     const IIC_MMAP_SIZE = 42744;
     const IIC_STATUS_OFFSET = 42608;
     const IIC_IOCTL_SETUP = 0xc04c6905;
+    const IIC_DATA_READY = 0x08;
+    const IIC_WRITE_REQUEST = 0x10;
 
     //% fixedInstances
     export class OctolinerSensor extends internal.I2cSensor {
@@ -62,6 +64,7 @@ namespace sensors {
         private _i2cMM: MMap;
         private _lastBytes: number[];
         private _lastIoctlResult: number;
+        private _lastStatus: number;
 
         constructor(port: number) {
             super(port);
@@ -76,6 +79,7 @@ namespace sensors {
             this._i2cMM = null;
             this._lastBytes = [-1, -1];
             this._lastIoctlResult = -1;
+            this._lastStatus = 0;
             // Force hardware I2C mode activation:
             // Base I2cSensor constructor initializes realMode=0 and mode=0, so _setMode(0) is a no-op unless realMode is -1!
             this.realMode = -1;
@@ -111,14 +115,15 @@ namespace sensors {
 
         /**
          * Wakes up the EV3 kernel I2C driver (d_iic.c).
-         * Waits for kernel sensor autodetection to complete, then toggles port mode
-         * to transition the driver out of IIC_SETUP_WAIT into IIC_WAITING.
+         * Waits for kernel sensor autodetection (~3.9s for 3 retries of 0x01..0x50)
+         * so IicPort[Port].Initialised == 1, then toggles port mode to transition
+         * the driver out of IIC_SETUP_WAIT into IIC_WAITING.
          * Throttled so active scanning loops are not reset mid-scan.
          */
         private wakeDriver(force: boolean = false) {
             const uptime = control.millis();
-            if (uptime < 1200) {
-                pause(1200 - uptime);
+            if (uptime < 4500) {
+                pause(4500 - uptime);
             }
 
             const now = control.millis();
@@ -173,12 +178,12 @@ namespace sensors {
 
             const statusOff = IIC_STATUS_OFFSET + this._port;
             let status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
-            // Wait briefly if a prior transfer is still in flight
-            if ((status & 0x01) !== 0 && (status & 0x02) === 0) {
-                for (let t = 0; t < 10; t++) {
+            // Wait briefly if a prior transfer is still in flight (IIC_WRITE_REQUEST=0x10 without IIC_DATA_READY=0x08)
+            if ((status & IIC_WRITE_REQUEST) !== 0 && (status & IIC_DATA_READY) === 0) {
+                for (let t = 0; t < 12; t++) {
                     pause(5);
                     status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
-                    if ((status & 0x02) !== 0 || status === 0) break;
+                    if ((status & IIC_DATA_READY) !== 0 || status === 0) break;
                 }
             }
             // Clear any leftover IIC_WRITE_REQUEST / IIC_DATA_READY before loading new transfer
@@ -192,9 +197,9 @@ namespace sensors {
             i2cData.setNumber(NumberFormat.Int16LE, 6, 0);         // IICDat.Time = 0
             const wrLen = Math.min(31, writeBuf.length);
             i2cData.setNumber(NumberFormat.Int8LE, 8, wrLen + 1);  // IICDat.WrLng
-            i2cData.setNumber(NumberFormat.Int8LE, 9, addr & 0xFF);// IICDat.WrData[0] = wire address
+            i2cData.setNumber(NumberFormat.UInt8LE, 9, addr & 0xFF); // IICDat.WrData[0] = wire address
             for (let i = 0; i < wrLen; i++) {
-                i2cData.setNumber(NumberFormat.Int8LE, 10 + i, writeBuf[i] & 0xFF);
+                i2cData.setNumber(NumberFormat.UInt8LE, 10 + i, writeBuf[i] & 0xFF);
             }
             const rdLen = Math.min(32, Math.max(0, readLen));
             i2cData.setNumber(NumberFormat.Int8LE, 41, rdLen > 0 ? -rdLen : 0); // Reverse = 1 (wire order)
@@ -203,11 +208,12 @@ namespace sensors {
             mm.ioctl(IIC_IOCTL_SETUP, i2cData);
             this._lastIoctlResult = i2cData.getNumber(NumberFormat.Int32LE, 0);
 
-            // Wait for IIC_DATA_READY (bit 1) and fetch result via ioctl
-            for (let t = 0; t < 25; t++) {
+            // Wait for IIC_DATA_READY (0x08) and fetch result via ioctl
+            for (let t = 0; t < 30; t++) {
                 pause(5);
                 status = mm.getNumber(NumberFormat.UInt8LE, statusOff);
-                if ((status & 0x02) !== 0) {
+                this._lastStatus = status;
+                if ((status & IIC_DATA_READY) !== 0 || t === 29) {
                     mm.ioctl(IIC_IOCTL_SETUP, i2cData);
                     const res = i2cData.getNumber(NumberFormat.Int32LE, 0);
                     this._lastIoctlResult = res;
@@ -226,7 +232,7 @@ namespace sensors {
                 }
             }
 
-            this._lastIoctlResult = -2; // Timed out waiting for IIC_DATA_READY
+            this._lastIoctlResult = -2; // Timed out waiting for IIC_DATA_READY (0x08)
             return [];
         }
 
@@ -301,11 +307,12 @@ namespace sensors {
             this.wakeDriver();
             control.dmesg(`Octoliner ensureInit on port ${this.port()}`);
 
-            // Try candidate wire addresses in order of likelihood:
+            // Try configured wire address first, then standard candidates:
             // 84 (42 << 1 standard write), 42 (raw 7-bit), 132 (0x42 << 1), 66 (raw 0x42)
-            const candidates = [84, 42, 132, 66];
+            const candidates = [this._wireAddress, 84, 42, 132, 66];
             let found = false;
             for (let i = 0; i < candidates.length; i++) {
+                if (i > 0 && candidates[i] === this._wireAddress) continue;
                 if (this.probeWireAddress(candidates[i])) {
                     this._wireAddress = candidates[i];
                     found = true;
@@ -375,6 +382,16 @@ namespace sensors {
         }
 
         /**
+         * Sets the raw 8-bit wire address directly and marks hardware ready for init.
+         * @param wireAddr 8-bit I2C wire address (0 to 255)
+         */
+        public setWireAddress(wireAddr: number) {
+            this._wireAddress = wireAddr & 0xFF;
+            this._address = this._wireAddress >> 1;
+            this._initialized = false;
+        }
+
+        /**
          * Scans I2C addresses 1..127 on this port and returns the first responding address, or -1 if none found.
          */
         //% blockId=octoliner_scan_address
@@ -412,11 +429,11 @@ namespace sensors {
         }
 
         /**
-         * Returns diagnostic string showing wire address, init status, and last received raw bytes.
+         * Returns diagnostic string showing wire address, init status, last status/result, and raw bytes.
          */
         public debugInfo(): string {
             const status = this._initialized ? "OK" : "NO";
-            return `W:${this._wireAddress} ${status} r:${this._lastIoctlResult} [${this._lastBytes[0]},${this._lastBytes[1]}]`;
+            return `W:${this._wireAddress} ${status} s:${this._lastStatus} r:${this._lastIoctlResult} [${this._lastBytes[0]},${this._lastBytes[1]}]`;
         }
 
         /**
