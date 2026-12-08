@@ -1,5 +1,5 @@
-// === OCTOLINER v0.2.8 FAST LINE LOOP + ALL-PORTS TST_PIN TEST (PORTS 1..4) ===
-// Scans Ports 1..4 using /dev/lms_tst_pin open-drain I2C bit-banging.
+// === OCTOLINER v0.2.9 /dev/mem GPIO + ALL-PORTS TEST (PORTS 1..4) ===
+// Scans Ports 1..4 using direct AM1808 GPIO (/dev/mem) open-drain I2C without disabling NXT/EV3 sensors or encoders.
 // Runs a fast single-pass control cycle (reads 8 channels once via linePosition() and shows dt ms).
 
 const ports: sensors.OctolinerSensor[] = [
@@ -16,7 +16,7 @@ function isValidUidStr(uid: string): boolean {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.8 FAST", 1);
+    brick.showString("OCTOLINER v0.2.9 MEM ", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 
@@ -73,7 +73,19 @@ while (true) {
     for (let i = 0; i < ports.length; i++) {
         const s = ports[i];
         const portNum = i + 1;
+        const conn = s.analogConn();
+        // Leave connected NXT/EV3 sensors (e.g. NXT Light Sensor = 119, EV3 UART = 122) completely untouched!
+        if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
+            brick.showString(`P${portNum}:LEGO(${conn})          `, 4 + i);
+            continue;
+        }
+
         const pins = s.busPins();
+        if (conn === 126 && pins === "1,0") {
+            brick.showString(`P${portNum}[1,0] ---          `, 4 + i);
+            continue;
+        }
+
         const slotStr = s.rawProbe(42, 0x11, -1);
         brick.showString(`P${portNum}[${pins}] ${slotStr}          `, 4 + i);
 

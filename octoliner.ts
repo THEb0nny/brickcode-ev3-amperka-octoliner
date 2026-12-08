@@ -46,9 +46,22 @@ namespace sensors {
     const CMD_PWM_FREQ = 0x0D;
     const CMD_SAY_SLOT = 0x11;
 
-    // EV3 /dev/lms_tst_pin, /dev/lms_tst_uart, and /dev/lms_iic ioctl constants (lms2012.h)
-    // Allows direct open-drain bit-bang I2C (with clock stretching & real STOP) while
-    // disabling kernel d_analog DCM & d_iic 8-byte autodetect (which locks STM32 in TXIS).
+    // EV3 AM1808 GPIO mmap (/dev/mem @ 0x01E26000) & kernel compatibility constants
+    // Direct register I/O leaves TestMode == 0 so NXT analog/EV3 sensors & motor encoders keep working,
+    // while per-port IIC_SET_CONN stops d_iic.c 8-byte autodetect (which locks STM32 in TXIS) ONLY on Octoliner's port.
+    // Falls back to /dev/lms_tst_pin only if /dev/mem cannot be mapped.
+    const DA8XX_GPIO_BASE = 0x01E26000;
+    const GPIO_MMAP_SIZE = 4096;
+    const GPIO01_DIR = 0x10;
+    const GPIO01_CLR = 0x1C;
+    const GPIO01_IN = 0x20;
+    const GPIO_DIR_OFF = 0x00;
+    const GPIO_SET_OFF = 0x08;
+
+    const ANALOG_OFF_IN_DCM = 5156;
+    const ANALOG_OFF_IN_CONN = 5160;
+    const ANALOG_MMAP_SIZE = 5172;
+
     const TST_PIN_ON = 0xc00b7401;
     const TST_PIN_READ = 0xc00b7403;
     const TST_PIN_WRITE = 0xc00b7404;
@@ -59,43 +72,80 @@ namespace sensors {
     const PIN_CHAR_HIGH = 49;  // '1'
     const PIN_CHAR_FLOAT = 120; // 'x'
 
+    const BACKEND_NONE = 0;
+    const BACKEND_MEM = 1;
+    const BACKEND_TST = 2;
+
     let _tstInitTried = false;
     let _tstReady = false;
+    let _backendMode = BACKEND_NONE;
+    let _gpioMM: MMap = null;
+    let _analogMM: MMap = null;
     let _tstMM: MMap = null;
     let _tstUartMM: MMap = null;
     let _i2cConnMM: MMap = null;
+    let _claimedPorts: boolean[] = [false, false, false, false];
     let _tstInitMsg = "INIT";
 
-    function ensureTstMode(): boolean {
-        if (_tstInitTried) return _tstReady;
-        _tstInitTried = true;
+    function disableKernelI2cForPort(port: number) {
+        if (!_i2cConnMM) return;
+        const devcon = control.createBuffer(12);
+        for (let p = 0; p < 4; p++) {
+            if (p === port || _claimedPorts[p]) {
+                // Stop d_iic.c ONLY on claimed Octoliner port(s)
+                devcon.setNumber(NumberFormat.UInt8LE, p, 0);
+                devcon.setNumber(NumberFormat.UInt8LE, 4 + p, 0);
+                devcon.setNumber(NumberFormat.UInt8LE, 8 + p, 0);
+            } else if (_analogMM) {
+                devcon.setNumber(NumberFormat.UInt8LE, p, _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + p));
+                devcon.setNumber(NumberFormat.UInt8LE, 4 + p, _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_DCM + p));
+                devcon.setNumber(NumberFormat.UInt8LE, 8 + p, 0);
+            }
+        }
+        _i2cConnMM.ioctl(IIC_SET_CONN, devcon);
+    }
 
-        _tstMM = control.mmap("/dev/lms_tst_pin", 0, 0);
-        if (!_tstMM) {
-            _tstInitMsg = "NO /dev/lms_tst_pin";
-            return false;
+    function ensureBusBackend(port: number, claimPort: boolean): boolean {
+        if (!_tstInitTried) {
+            _tstInitTried = true;
+            _analogMM = control.mmap("/dev/lms_analog", ANALOG_MMAP_SIZE, 0);
+            _i2cConnMM = control.mmap("/dev/lms_iic", 0, 0);
+            _gpioMM = control.mmap("/dev/mem", GPIO_MMAP_SIZE, DA8XX_GPIO_BASE);
+
+            if (_gpioMM) {
+                _backendMode = BACKEND_MEM;
+                _tstReady = true;
+                _tstInitMsg = "MEM:OK";
+            } else {
+                // Fallback to /dev/lms_tst_pin if /dev/mem cannot be mapped
+                _tstMM = control.mmap("/dev/lms_tst_pin", 0, 0);
+                if (!_tstMM) {
+                    _tstInitMsg = "NO MEM/TST";
+                    return false;
+                }
+                _tstUartMM = control.mmap("/dev/lms_tst_uart", 0, 0);
+                if (_tstUartMM) {
+                    _tstUartMM.ioctl(TST_UART_ON, control.createBuffer(72));
+                }
+                const onRes = _tstMM.ioctl(TST_PIN_ON, control.createBuffer(11));
+                if (_i2cConnMM) {
+                    _i2cConnMM.ioctl(IIC_SET_CONN, control.createBuffer(12));
+                }
+                pause(15);
+                _tstMM.ioctl(TST_PIN_ON, control.createBuffer(11));
+                _backendMode = BACKEND_TST;
+                _tstReady = true;
+                _tstInitMsg = `TST:OK(${onRes})`;
+            }
         }
 
-        _tstUartMM = control.mmap("/dev/lms_tst_uart", 0, 0);
-        if (_tstUartMM) {
-            _tstUartMM.ioctl(TST_UART_ON, control.createBuffer(72));
+        if (_tstReady && claimPort && port >= 0 && port < 4 && !_claimedPorts[port]) {
+            _claimedPorts[port] = true;
+            if (_backendMode === BACKEND_MEM) {
+                disableKernelI2cForPort(port);
+            }
         }
-
-        // Disable d_analog DCM polling & float all ports (InConn[0..3] = CONN_NONE)
-        const onRes = _tstMM.ioctl(TST_PIN_ON, control.createBuffer(11));
-
-        // Force d_iic.c into IIC_EXIT -> IIC_IDLE on all 4 ports so it never scans 0x2A
-        _i2cConnMM = control.mmap("/dev/lms_iic", 0, 0);
-        if (_i2cConnMM) {
-            _i2cConnMM.ioctl(IIC_SET_CONN, control.createBuffer(12));
-        }
-
-        pause(15);
-        _tstMM.ioctl(TST_PIN_ON, control.createBuffer(11));
-
-        _tstReady = true;
-        _tstInitMsg = `TST:OK(${onRes})`;
-        return true;
+        return _tstReady;
     }
 
     //% fixedInstances
@@ -121,6 +171,11 @@ namespace sensors {
         private _busSynced: boolean;
         private _spinAcc: number;
         private _lastValues: number[];
+        private _sclMask: number;
+        private _sdaMask: number;
+        private _portPinMask: number;
+        private _bufBase: number;
+        private _bufMask: number;
 
         constructor(port: number) {
             super(port);
@@ -154,6 +209,35 @@ namespace sensors {
             this._busSynced = false;
             this._spinAcc = 0;
             this._lastValues = [-1, -1, -1, -1, -1, -1, -1, -1];
+            // AM1808 GPIO pin masks per EV3 input port (d_analog.c FINAL/FINALB_InputPortPin):
+            // All 4 ports' Pin 5 (SCL) & Pin 6 (SDA) live in Bank 0/1 (GPIO01 @ +0x10).
+            switch (this._port) {
+                case 0: // Port 1: GP0_2 (SCL), GP0_15 (SDA), GP8_11 (BufDisable)
+                    this._sclMask = 1 << 2;
+                    this._sdaMask = 1 << 15;
+                    this._bufBase = 0xB0;
+                    this._bufMask = 1 << 11;
+                    break;
+                case 1: // Port 2: GP0_14 (SCL), GP0_13 (SDA), GP8_14 (BufDisable)
+                    this._sclMask = 1 << 14;
+                    this._sdaMask = 1 << 13;
+                    this._bufBase = 0xB0;
+                    this._bufMask = 1 << 14;
+                    break;
+                case 2: // Port 3: GP0_12 (SCL), GP1_14 (SDA), GP7_9 (BufDisable)
+                    this._sclMask = 1 << 12;
+                    this._sdaMask = 1 << 30;
+                    this._bufBase = 0x88;
+                    this._bufMask = 1 << 25;
+                    break;
+                default: // Port 4: GP1_13 (SCL), GP1_15 (SDA), GP7_10 (BufDisable)
+                    this._sclMask = 1 << 29;
+                    this._sdaMask = 1 << 31;
+                    this._bufBase = 0x88;
+                    this._bufMask = 1 << 26;
+                    break;
+            }
+            this._portPinMask = this._sclMask | this._sdaMask;
             // Do NOT call _setMode(0): that invokes setI2cMode() and wakes d_iic 8-byte autodetect!
             this.realMode = 0;
             this.mode = 0;
@@ -186,13 +270,38 @@ namespace sensors {
         }
 
         /**
-         * Ensures /dev/lms_tst_pin TestMode is enabled (stopping kernel d_analog/d_iic interference).
+         * Ensures /dev/mem GPIO (or /dev/lms_tst_pin fallback) is ready and kernel d_iic is idle on this port.
          */
         private wakeDriver(force: boolean = false) {
-            ensureTstMode();
+            if (!ensureBusBackend(this._port, true)) return;
+            if (force && _backendMode === BACKEND_MEM) {
+                disableKernelI2cForPort(this._port);
+            }
+            this.ensureBufDisabled();
+        }
+
+        private ensureBufDisabled() {
+            if (_backendMode !== BACKEND_MEM || !_gpioMM) return;
+            // Drive BufDisable HIGH (output) so EV3 analog/UART driver buffer is disconnected from Pin 5/6
+            const bd = _gpioMM.getNumber(NumberFormat.Int32LE, this._bufBase + GPIO_DIR_OFF);
+            if ((bd & this._bufMask) !== 0) {
+                _gpioMM.setNumber(NumberFormat.Int32LE, this._bufBase + GPIO_SET_OFF, this._bufMask);
+                _gpioMM.setNumber(NumberFormat.Int32LE, this._bufBase + GPIO_DIR_OFF, bd & ~this._bufMask);
+            }
+            // Pre-clear output latches for this port's SCL/SDA so dir=0 always drives open-drain LOW
+            _gpioMM.setNumber(NumberFormat.Int32LE, GPIO01_CLR, this._portPinMask);
         }
 
         private busyDelay() {
+            if (_backendMode === BACKEND_MEM && _gpioMM) {
+                // Hardware-paced ~5-10 us settle window for 82 kOhm pull-up RC rise (~3 us)
+                let acc = 0;
+                for (let i = 0; i < 40; i++) {
+                    acc ^= _gpioMM.getNumber(NumberFormat.Int32LE, GPIO01_IN);
+                }
+                this._spinAcc = acc;
+                return;
+            }
             let acc = 0;
             for (let i = 0; i < 8; i++) {
                 acc += i;
@@ -207,12 +316,38 @@ namespace sensors {
             this._sclOut = sclHigh;
             this._sdaOut = sdaHigh;
             this._busSynced = true;
+            if (_backendMode === BACKEND_MEM && _gpioMM) {
+                let lowBits = 0;
+                let floatBits = 0;
+                if (sclHigh) {
+                    floatBits |= this._sclMask;
+                } else {
+                    lowBits |= this._sclMask;
+                }
+                if (sdaHigh) {
+                    floatBits |= this._sdaMask;
+                } else {
+                    lowBits |= this._sdaMask;
+                }
+                if (lowBits !== 0) {
+                    _gpioMM.setNumber(NumberFormat.Int32LE, GPIO01_CLR, lowBits);
+                }
+                const dir = _gpioMM.getNumber(NumberFormat.Int32LE, GPIO01_DIR);
+                _gpioMM.setNumber(NumberFormat.Int32LE, GPIO01_DIR, (dir & ~this._portPinMask) | floatBits);
+                return;
+            }
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, sclHigh ? PIN_CHAR_FLOAT : PIN_CHAR_LOW); // Pin 5: SCL
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, sdaHigh ? PIN_CHAR_FLOAT : PIN_CHAR_LOW); // Pin 6: SDA
             _tstMM.ioctl(TST_PIN_WRITE, this._wrBuf);
         }
 
         private readBusPins() {
+            if (_backendMode === BACKEND_MEM && _gpioMM) {
+                const pins = _gpioMM.getNumber(NumberFormat.Int32LE, GPIO01_IN);
+                this._lastScl = (pins & this._sclMask) !== 0 ? 1 : 0;
+                this._lastSda = (pins & this._sdaMask) !== 0 ? 1 : 0;
+                return;
+            }
             this._rdBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
             this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6);
             _tstMM.ioctl(TST_PIN_READ, this._rdBuf);
@@ -221,10 +356,26 @@ namespace sensors {
         }
 
         /**
+         * Returns EV3 kernel AnalogOff.InConn value for this port (120=IIC, 119=NXT analog, 122=UART, 126=NONE, -1=unavailable).
+         */
+        public analogConn(): number {
+            ensureBusBackend(this._port, false);
+            if (!_analogMM) return -1;
+            return _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + this._port);
+        }
+
+        /**
          * Returns current [SCL,SDA] pin levels as "scl,sda" (e.g. "1,1" connected idle, "1,0" empty, "0,1" SCL stuck low).
          */
         public busPins(): string {
-            if (!ensureTstMode()) return "?,?";
+            if (!ensureBusBackend(this._port, false)) return "?,?";
+            if (_backendMode === BACKEND_MEM && _gpioMM && !_claimedPorts[this._port]) {
+                // Passive read without claiming or altering direction of un-claimed ports
+                this.readBusPins();
+                return `${this._lastScl},${this._lastSda}`;
+            }
+            if (!ensureBusBackend(this._port, true)) return "?,?";
+            this.ensureBufDisabled();
             this.writeBusPins(true, true);
             this.busyDelay();
             this.readBusPins();
@@ -232,10 +383,10 @@ namespace sensors {
         }
 
         /**
-         * Returns TST_PIN initialization status string for diagnostics.
+         * Returns bus backend initialization status string for diagnostics ("MEM:OK" or "TST:OK(...)").
          */
         public tstStatus(): string {
-            ensureTstMode();
+            ensureBusBackend(this._port, false);
             return _tstInitMsg;
         }
 
@@ -348,10 +499,11 @@ namespace sensors {
          *   (matching STM32 HAL_I2C_Slave_Sequential_Transmit_IT(..., 4, I2C_FIRST_AND_LAST_FRAME)).
          */
         private tstTransaction(addr: number, writeBuf: number[], readLen: number): number[] {
-            if (!ensureTstMode()) {
+            if (!ensureBusBackend(this._port, true)) {
                 this._lastIoctlResult = -3;
                 return [];
             }
+            this.ensureBufDisabled();
 
             const addr7 = addr & 0x7F;
             if (writeBuf && writeBuf.length > 0) {
@@ -382,7 +534,8 @@ namespace sensors {
                 }
                 // Brief spin (~100us) for STM32 main() prepareAnswer() + EnableListen_IT();
                 // if STM32 needs longer (e.g. during ADC calibration), attempt>0 falls back to pause(1).
-                for (let d = 0; d < 4; d++) {
+                const settleLoops = _backendMode === BACKEND_MEM ? 16 : 4;
+                for (let d = 0; d < settleLoops; d++) {
                     this.busyDelay();
                 }
             }
@@ -692,7 +845,8 @@ namespace sensors {
          * Diagnostic electrical helper: forces EV3 Pin 5 (SCL) continuously LOW or floats it HIGH.
          */
         public driveSclLow(enable: boolean) {
-            if (ensureTstMode()) {
+            if (ensureBusBackend(this._port, true)) {
+                this.ensureBufDisabled();
                 this.writeBusPins(!enable, true);
                 return;
             }
