@@ -30,6 +30,21 @@ enum OctolinerEvent {
     Intersection = 2
 }
 
+/**
+ * Reading mode for Octoliner line position
+ */
+enum OctolinerMode {
+    //% block="fast (~6 ms)"
+    //% block.loc.ru="быстрый (~6 мс)"
+    Fast = 0,
+    //% block="smooth analog (~45 ms)"
+    //% block.loc.ru="плавный аналоговый (~45 мс)"
+    SmoothAnalog = 1,
+    //% block="binary analog (~45 ms)"
+    //% block.loc.ru="аналоговый по маске (~45 мс)"
+    BinaryAnalog = 2
+}
+
 //% block="Octoliner"
 //% color="#008080"
 //% weight=65
@@ -1090,8 +1105,8 @@ namespace sensors {
         }
 
         /**
-         * Returns cached values from the latest readAllChannels() / readBitmask() / linePosition() /
-         * fastBitmask() / fastLinePosition() call without triggering extra I2C reads.
+         * Returns cached values from the latest readAllChannels() / readBitmask() /
+         * fastBitmask() / linePosition() call without triggering extra I2C reads.
          */
         public lastChannels(): number[] {
             return this._lastValues.slice();
@@ -1192,7 +1207,7 @@ namespace sensors {
         }
 
         /**
-         * Fast (~5-7 ms) 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
+         * Fast (~6 ms) 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
          * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
          * Adjust the switching threshold with setSensitivity().
          */
@@ -1207,24 +1222,6 @@ namespace sensors {
         public fastBitmask(): number {
             const mask = this.readFastBitmaskRaw();
             return mask < 0 ? 0 : mask;
-        }
-
-        /**
-         * Fast (~5-7 ms, ~150+ Hz) line position from -100 to +100 for high-speed PID line following.
-         * Reads all 8 sensors in a single STM32 DIGITAL_READ (0x08) transaction.
-         * Adjust sensitivity via setSensitivity() if needed for your mounting height.
-         */
-        //% blockId=octoliner_fast_line_position
-        //% block="%this fast line position"
-        //% block.loc.ru="быстрое положение линии на %this"
-        //% group="Line"
-        //% weight=95
-        //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
-        public fastLinePosition(): number {
-            const mask = this.readFastBitmaskRaw();
-            return this.positionFromMask(mask);
         }
 
         /**
@@ -1269,39 +1266,10 @@ namespace sensors {
         }
 
         /**
-         * Returns line position relative to sensor center, from -100 to +100.
-         * 0 means line is directly centered.
-         * Negative values indicate line is to the left, positive to the right.
-         * If line is completely lost, returns the last known side (-100 or +100).
+         * Smooth analog weighted center-of-gravity line position (-100 left .. +100 right)
+         * computed directly from all 8 12-bit ADC channels (0..4095).
          */
-        //% blockId=octoliner_line_position
-        //% block="%this line position"
-        //% block.loc.ru="положение линии на %this"
-        //% group="Line"
-        //% weight=100
-        //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
-        public linePosition(): number {
-            const mask = this.readBitmask();
-            return this.positionFromMask(mask);
-        }
-
-        /**
-         * Returns smooth analog line position from -100 (far left) to +100 (far right)
-         * computed as a continuous weighted center of gravity directly from all 8 12-bit ADC channels (0..4095).
-         * Slower (~51 ms) than fastLinePosition() (~6 ms), but provides fine 1-unit resolution between sensors.
-         * If line is completely lost, returns the last known side (-100 or +100).
-         */
-        //% blockId=octoliner_analog_line_position
-        //% block="%this smooth line position"
-        //% block.loc.ru="плавное положение линии на %this"
-        //% group="Line"
-        //% weight=90
-        //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
-        public analogLinePosition(): number {
+        private readSmoothAnalogPosition(): number {
             const vals = this.readAllChannels();
             let minVal = 4095;
             let maxVal = 0;
@@ -1366,6 +1334,32 @@ namespace sensors {
             const pos = Math.max(-100, Math.min(100, rawPos));
             this._lastPosition = pos;
             return pos;
+        }
+
+        /**
+         * Returns line position relative to sensor center, from -100 (far left) to +100 (far right).
+         * 0 means line is directly centered. If line is completely lost, returns the last known side (-100 or +100).
+         * @param mode reading mode: Fast (~6 ms, single digital read), SmoothAnalog (~45 ms, weighted 12-bit CoG), or BinaryAnalog (~45 ms, dynamic-threshold mask)
+         */
+        //% blockId=octoliner_line_position
+        //% block="%this line position %mode"
+        //% block.loc.ru="положение линии на %this режим %mode"
+        //% mode.defl=OctolinerMode.Fast
+        //% group="Line"
+        //% weight=100
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
+        public linePosition(mode: OctolinerMode = OctolinerMode.Fast): number {
+            if (mode === OctolinerMode.Fast) {
+                const mask = this.readFastBitmaskRaw();
+                return this.positionFromMask(mask);
+            }
+            if (mode === OctolinerMode.SmoothAnalog) {
+                return this.readSmoothAnalogPosition();
+            }
+            const mask = this.readBitmask();
+            return this.positionFromMask(mask);
         }
 
         /**
