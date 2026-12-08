@@ -118,7 +118,9 @@ namespace sensors {
         private _sdaOut: boolean;
         private _lastScl: number;
         private _lastSda: number;
+        private _busSynced: boolean;
         private _spinAcc: number;
+        private _lastValues: number[];
 
         constructor(port: number) {
             super(port);
@@ -135,12 +137,23 @@ namespace sensors {
             this._lastIoctlResult = -1;
             this._lastStatus = 0;
             this._wrBuf = control.createBuffer(11);
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 1, 5);
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 2, PIN_CHAR_LOW);   // Pin 1: 0 (no 9V)
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 3, PIN_CHAR_FLOAT); // Pin 2: float
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, PIN_CHAR_FLOAT); // Pin 5: SCL
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, PIN_CHAR_FLOAT); // Pin 6: SDA
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 6, PIN_CHAR_HIGH);  // Buf disable: HIGH (off)
             this._rdBuf = control.createBuffer(11);
+            this._rdBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
+            this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6); // Lng-- reads 5 pins into [2..6]
             this._sclOut = true;
             this._sdaOut = true;
             this._lastScl = 1;
             this._lastSda = 0;
+            this._busSynced = false;
             this._spinAcc = 0;
+            this._lastValues = [-1, -1, -1, -1, -1, -1, -1, -1];
             // Do NOT call _setMode(0): that invokes setI2cMode() and wakes d_iic 8-byte autodetect!
             this.realMode = 0;
             this.mode = 0;
@@ -181,28 +194,27 @@ namespace sensors {
 
         private busyDelay() {
             let acc = 0;
-            for (let i = 0; i < 25; i++) {
+            for (let i = 0; i < 8; i++) {
                 acc += i;
             }
             this._spinAcc = acc;
         }
 
-        private writeBusPins(sclHigh: boolean, sdaHigh: boolean) {
+        private writeBusPins(sclHigh: boolean, sdaHigh: boolean, force: boolean = false) {
+            if (!force && this._busSynced && this._sclOut === sclHigh && this._sdaOut === sdaHigh) {
+                return;
+            }
             this._sclOut = sclHigh;
             this._sdaOut = sdaHigh;
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 1, 5);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 2, PIN_CHAR_LOW);   // Pin 1: 0 (no 9V)
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 3, PIN_CHAR_FLOAT); // Pin 2: float
+            this._busSynced = true;
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, sclHigh ? PIN_CHAR_FLOAT : PIN_CHAR_LOW); // Pin 5: SCL
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, sdaHigh ? PIN_CHAR_FLOAT : PIN_CHAR_LOW); // Pin 6: SDA
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 6, PIN_CHAR_HIGH);  // Buf disable: HIGH (off)
             _tstMM.ioctl(TST_PIN_WRITE, this._wrBuf);
         }
 
         private readBusPins() {
             this._rdBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
-            this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6); // Lng-- reads 5 pins into [2..6]
+            this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6);
             _tstMM.ioctl(TST_PIN_READ, this._rdBuf);
             this._lastScl = this._rdBuf.getNumber(NumberFormat.UInt8LE, 4) === PIN_CHAR_HIGH ? 1 : 0;
             this._lastSda = this._rdBuf.getNumber(NumberFormat.UInt8LE, 5) === PIN_CHAR_HIGH ? 1 : 0;
@@ -250,10 +262,14 @@ namespace sensors {
         }
 
         private i2cStart(): boolean {
-            this.writeBusPins(true, true);
-            if (!this.waitSclHigh()) return false;
+            this.writeBusPins(true, true, true);
+            if (!this.waitSclHigh()) {
+                this._busSynced = false;
+                return false;
+            }
             if (this._lastSda === 0) {
                 this._lastStatus = 0xE2; // SDA LOW at idle (empty port or stuck slave)
+                this._busSynced = false;
                 return false;
             }
             // START: SDA falls while SCL is HIGH
@@ -265,6 +281,10 @@ namespace sensors {
         }
 
         private i2cStop() {
+            if (this._sclOut) {
+                this.writeBusPins(false, this._sdaOut);
+                this.busyDelay();
+            }
             this.writeBusPins(false, false);
             this.busyDelay();
             if (this.waitSclHigh()) {
@@ -272,7 +292,7 @@ namespace sensors {
                 this.writeBusPins(true, true);
                 this.busyDelay();
             } else {
-                this.writeBusPins(true, true);
+                this.writeBusPins(true, true, true);
             }
         }
 
@@ -355,12 +375,16 @@ namespace sensors {
                 }
                 this.i2cStop();
                 if (readLen <= 0) {
-                    pause(4);
+                    pause(2);
                     this._lastStatus = 0;
                     this._lastIoctlResult = 0;
                     return [];
                 }
-                pause(3);
+                // Brief spin (~100us) for STM32 main() prepareAnswer() + EnableListen_IT();
+                // if STM32 needs longer (e.g. during ADC calibration), attempt>0 falls back to pause(1).
+                for (let d = 0; d < 4; d++) {
+                    this.busyDelay();
+                }
             }
 
             if (readLen <= 0) return [];
@@ -374,7 +398,7 @@ namespace sensors {
                 if (!this.i2cWriteByte(((addr7 << 1) & 0xFE) | 1)) {
                     this.i2cStop();
                     if (this._lastStatus < 0xE0) this._lastStatus = 0x20; // NACK_R
-                    pause(3);
+                    pause(1);
                     continue;
                 }
                 const bytes: number[] = [];
@@ -392,7 +416,7 @@ namespace sensors {
                     this._lastIoctlResult = -2;
                     return [];
                 }
-                pause(1);
+                this.busyDelay();
                 this._lastStatus = 0x08;
                 this._lastIoctlResult = 0;
                 if (bytes.length >= 2) this._lastBytes = [bytes[0], bytes[1]];
@@ -694,7 +718,8 @@ namespace sensors {
         //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
         public readChannel(channel: OctolinerChannel): number {
             this.ensureInit();
-            const pin = PIN_MAP[channel & 7];
+            const ch = channel & 7;
+            const pin = PIN_MAP[ch];
 
             let bytes: number[] = [];
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -702,7 +727,7 @@ namespace sensors {
                 if (!this.isNackBytes(bytes, pin)) {
                     break;
                 }
-                pause(3);
+                pause(1);
             }
 
             if (this.isNackBytes(bytes, pin)) {
@@ -712,6 +737,7 @@ namespace sensors {
                     this._initialized = false;
                     this._failCount = 0;
                 }
+                this._lastValues[ch] = -1;
                 return -1;
             }
 
@@ -719,7 +745,17 @@ namespace sensors {
             this._failCount = 0;
             // On STM32 GpioExpander::read16Bit sends MSB first, LSB second. ADC is 12-bit (0..4095).
             const val = (bytes[0] << 8) | bytes[1];
-            return Math.min(4095, Math.max(0, val));
+            const clamped = Math.min(4095, Math.max(0, val));
+            this._lastValues[ch] = clamped;
+            return clamped;
+        }
+
+        /**
+         * Returns cached values from the latest readAllChannels() / readBitmask() / linePosition()
+         * call without triggering extra I2C reads.
+         */
+        public lastChannels(): number[] {
+            return this._lastValues.slice();
         }
 
         /**

@@ -1,7 +1,6 @@
-// === OCTOLINER v0.2.7 ALL-PORTS TST_PIN TEST (PORTS 1, 2, 3, 4) ===
+// === OCTOLINER v0.2.8 FAST LINE LOOP + ALL-PORTS TST_PIN TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using /dev/lms_tst_pin open-drain I2C bit-banging.
-// Automatically returns to port scanning if the sensor is unplugged so you can test
-// all 4 ports sequentially in one run without restarting the program.
+// Runs a fast single-pass control cycle (reads 8 channels once via linePosition() and shows dt ms).
 
 const ports: sensors.OctolinerSensor[] = [
     sensors.octoliner1,
@@ -17,7 +16,7 @@ function isValidUidStr(uid: string): boolean {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.7 PORTS", 1);
+    brick.showString("OCTOLINER v0.2.8 FAST", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 
@@ -30,7 +29,11 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
 
     let disconnectFrames = 0;
     while (true) {
-        const vals = sensor.readAllChannels();
+        const t0 = control.millis();
+        const pos = sensor.linePosition();
+        const vals = sensor.lastChannels();
+        const dt = control.millis() - t0;
+
         let anyValid = false;
         for (let i = 0; i < 8; i++) {
             if (vals[i] >= 0) {
@@ -51,12 +54,12 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
         brick.showString(`0-3:${vals[0]} ${vals[1]} ${vals[2]} ${vals[3]}        `, 5);
         brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 6);
         if (anyValid) {
-            brick.showString(`Pos:${sensor.linePosition()}          `, 8);
+            brick.showString(`Pos:${pos}  dt:${dt}ms      `, 8);
         } else {
             brick.showString("Pos:--- (unplugged)   ", 8);
         }
         brick.showString(`${sensor.debugInfo()}        `, 10);
-        pause(120);
+        pause(5);
     }
 }
 
