@@ -35,10 +35,8 @@ enum OctolinerEvent {
  */
 enum OctolinerMode {
     //% block="fast"
-    //% block.loc.ru="быстрый"
     Fast = 0,
     //% block="analog"
-    //% block.loc.ru="аналоговый"
     Analog = 1
 }
 
@@ -841,7 +839,6 @@ namespace sensors {
          */
         //% blockId=octoliner_set_sensitivity
         //% block="set %this sensitivity to %value"
-        //% block.loc.ru="установить чувствительность %this на %value"
         //% value.min=0 value.max=255 value.defl=208
         //% group="Configuration"
         //% weight=20
@@ -864,7 +861,6 @@ namespace sensors {
          */
         //% blockId=octoliner_set_brightness
         //% block="set %this brightness to %value"
-        //% block.loc.ru="установить яркость %this на %value"
         //% value.min=0 value.max=255 value.defl=255
         //% group="Configuration"
         //% weight=15
@@ -884,7 +880,6 @@ namespace sensors {
          */
         //% blockId=octoliner_set_address
         //% block="set %this I2C address to %address"
-        //% block.loc.ru="установить I2C адрес %this на %address"
         //% address.min=1 address.max=127 address.defl=42
         //% group="Configuration"
         //% weight=10
@@ -954,7 +949,6 @@ namespace sensors {
          */
         //% blockId=octoliner_scan_address
         //% block="%this scan I2C address"
-        //% block.loc.ru="сканировать I2C адрес на %this"
         //% group="Configuration"
         //% weight=5
         //% this.fieldEditor="images"
@@ -1059,7 +1053,6 @@ namespace sensors {
          */
         //% blockId=octoliner_read_channel
         //% block="%this channel %channel value"
-        //% block.loc.ru="значение канала %channel на %this"
         //% group="Channels"
         //% weight=50
         //% this.fieldEditor="images"
@@ -1210,7 +1203,6 @@ namespace sensors {
          */
         //% blockId=octoliner_fast_bitmask
         //% block="%this fast binary pattern"
-        //% block.loc.ru="быстрая битовая маска %this"
         //% group="Line"
         //% weight=55
         //% this.fieldEditor="images"
@@ -1227,7 +1219,6 @@ namespace sensors {
          */
         //% blockId=octoliner_read_bitmask
         //% block="%this binary pattern"
-        //% block.loc.ru="битовая маска датчиков %this"
         //% group="Line"
         //% weight=60
         //% this.fieldEditor="images"
@@ -1340,7 +1331,6 @@ namespace sensors {
          */
         //% blockId=octoliner_line_position
         //% block="%this line position %mode"
-        //% block.loc.ru="положение линии на %this режим %mode"
         //% mode.defl=OctolinerMode.Fast
         //% group="Line"
         //% weight=100
@@ -1360,7 +1350,6 @@ namespace sensors {
          */
         //% blockId=octoliner_is_on_line
         //% block="%this sees line"
-        //% block.loc.ru="%this видит линию"
         //% group="Line"
         //% weight=80
         //% this.fieldEditor="images"
@@ -1375,7 +1364,6 @@ namespace sensors {
          */
         //% blockId=octoliner_is_intersection
         //% block="%this sees intersection"
-        //% block.loc.ru="%this видит перекресток"
         //% group="Line"
         //% weight=70
         //% this.fieldEditor="images"
