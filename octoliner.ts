@@ -112,7 +112,8 @@ namespace sensors {
             disableKernelI2cForPort(port);
             _portLastQuietCall[port] = now;
             if (conn === 120 && (force || firstClaim)) {
-                pause(4); // Let d_iic.c 2ms hrtimer run IIC_EXIT -> IicPortDisable
+                // Let d_iic.c finish any active ~10ms FIQ transfer and run IicPortDisable on first claim
+                pause(firstClaim ? 12 : 4);
             }
             return;
         }
@@ -342,6 +343,107 @@ namespace sensors {
             }
             this._lastStatus = 0xE1; // SCL stretched/stuck LOW
             return false;
+        }
+
+        private i2cCleanStop(): void {
+            this.writeBusPins(false, true);
+            this.busyDelay();
+            this.writeBusPins(false, false);
+            this.busyDelay();
+            this.writeBusPins(true, false);
+            this.waitSclHigh();
+            this.busyDelay();
+            this.writeBusPins(true, true);
+            this.waitSclHigh();
+            this.busyDelay();
+        }
+
+        private drainSlaveTx(addr7: number): void {
+            if (!this.i2cStart()) {
+                this.i2cCleanStop();
+                return;
+            }
+            const readHdr = ((addr7 & 0x7F) << 1) | 1;
+            for (let bit = 7; bit >= 0; bit--) {
+                const outHigh = ((readHdr >> bit) & 1) !== 0;
+                this.writeBusPins(false, outHigh);
+                this.busyDelay();
+                this.writeBusPins(true, outHigh);
+                this.waitSclHigh();
+                this.busyDelay();
+                this.writeBusPins(false, outHigh);
+            }
+            this.writeBusPins(false, true);
+            this.busyDelay();
+            this.writeBusPins(true, true);
+            const ackScl = this.waitSclHigh();
+            this.busyDelay();
+            const acked = ackScl && this._lastSda === 0;
+            this.writeBusPins(false, true);
+            this.busyDelay();
+
+            if (acked) {
+                for (let b = 0; b < 4; b++) {
+                    for (let bit = 0; bit < 8; bit++) {
+                        this.writeBusPins(false, true);
+                        this.busyDelay();
+                        this.writeBusPins(true, true);
+                        this.waitSclHigh();
+                        this.busyDelay();
+                        this.writeBusPins(false, true);
+                    }
+                    const nack = b === 3;
+                    this.writeBusPins(false, nack);
+                    this.busyDelay();
+                    this.writeBusPins(true, nack);
+                    this.waitSclHigh();
+                    this.busyDelay();
+                    this.writeBusPins(false, nack);
+                    this.busyDelay();
+                }
+            }
+            this.i2cCleanStop();
+        }
+
+        public recoverBus(wireAddr: number = -1): boolean {
+            this.wakeDriver(true);
+            if (!_tstReady) return false;
+
+            this.writeBusPins(false, true);
+            this.busyDelay();
+            let cleanHigh = 0;
+            let sclFailCount = 0;
+            for (let i = 0; i < 36; i++) {
+                this.writeBusPins(false, true);
+                this.busyDelay();
+                this.writeBusPins(true, true);
+                const sclHigh = this.waitSclHigh();
+                this.busyDelay();
+                if (!sclHigh) {
+                    sclFailCount++;
+                    if (sclFailCount >= 3) break;
+                } else {
+                    sclFailCount = 0;
+                }
+                if (sclHigh && this._lastSda === 1) {
+                    cleanHigh++;
+                    if (cleanHigh >= 9) break;
+                } else {
+                    cleanHigh = 0;
+                }
+            }
+            this.i2cCleanStop();
+
+            if (this._lastSda === 1) {
+                const targetAddr = (wireAddr < 0 ? this._wireAddress : wireAddr) & 0x7F;
+                this.drainSlaveTx(targetAddr);
+            }
+
+            pause(2);
+            this.writeBusPins(true, true);
+            const finalScl = this.waitSclHigh();
+            this._busSynced = finalScl && this._lastSda === 1;
+            return this._busSynced;
         }
 
         private i2cStart(): boolean {
@@ -686,14 +788,19 @@ namespace sensors {
             this.wakeDriver(forceWake);
             const cur = this._wireAddress & 0x7F;
             const quickAddrs = [cur, 42, 66];
-            for (let i = 0; i < quickAddrs.length; i++) {
-                const wire = quickAddrs[i];
-                if (i > 0 && wire === cur) continue;
-                if (this.probeWireAddress(wire)) {
-                    this._wireAddress = wire;
-                    this._address = wire;
-                    this.initHardware();
-                    return this._address;
+            for (let pass = 0; pass < 2; pass++) {
+                if (pass === 1) {
+                    if (!this.recoverBus(cur)) break;
+                }
+                for (let i = 0; i < quickAddrs.length; i++) {
+                    const wire = quickAddrs[i];
+                    if (i > 0 && wire === cur) continue;
+                    if (this.probeWireAddress(wire)) {
+                        this._wireAddress = wire;
+                        this._address = wire;
+                        this.initHardware();
+                        return this._address;
+                    }
                 }
             }
             return -1;
@@ -744,7 +851,12 @@ namespace sensors {
             this.wakeDriver(forceWake);
             this._lastStatus = 0;
             const writeBuf = cmd1 < 0 ? [cmd0] : [cmd0, cmd1];
-            const bytes = this.tstTransaction(wireAddr, writeBuf, 4);
+            let bytes = this.tstTransaction(wireAddr, writeBuf, 4);
+            if ((!bytes || bytes.length < 4) && _tstReady && forceWake) {
+                this.recoverBus(wireAddr);
+                this._lastStatus = 0;
+                bytes = this.tstTransaction(wireAddr, writeBuf, 4);
+            }
             if (!bytes || bytes.length < 4) {
                 if (!_tstReady) return "NO_TST";
                 if (this._lastStatus === 0xE1) return "SCL_LOW";
