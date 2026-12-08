@@ -107,17 +107,22 @@ namespace sensors {
             _portLastConn[port] = conn;
             if (conn === 120) {
                 // lms2012 c_input.c wakes d_iic.c (~10-50ms after InConn becomes 120),
-                // and d_iic waits 500ms before probing 0x2A. Suppress it across that window.
-                _portQuietUntil[port] = now + 600;
+                // and d_iic scans 0x01..0x50 across ~1.5s. Suppress it across that window.
+                _portQuietUntil[port] = now + 1500;
             }
         }
 
         if (force || firstClaim || connChanged) {
             disableKernelI2cForPort(port);
             _portLastQuietCall[port] = now;
-            if (conn === 120 && (force || firstClaim)) {
+            if (firstClaim) {
+                if (_portQuietUntil[port] < now + 1500) {
+                    _portQuietUntil[port] = now + 1500;
+                }
                 // Let d_iic.c finish any active ~10ms FIQ transfer and run IicPortDisable on first claim
-                pause(firstClaim ? 12 : 4);
+                pause(12);
+            } else if (conn === 120 && force) {
+                pause(4);
             }
             return;
         }
@@ -443,7 +448,7 @@ namespace sensors {
                 this.drainSlaveTx(targetAddr);
             }
 
-            pause(2);
+            pause(6);
             this.writeBusPins(true, true);
             const finalScl = this.waitSclHigh();
             this._busSynced = finalScl && this._lastSda === 1;
@@ -489,43 +494,42 @@ namespace sensors {
             for (let bit = 7; bit >= 0; bit--) {
                 const sdaHigh = ((byte >> bit) & 1) !== 0;
                 this.writeBusPins(false, sdaHigh);
-                this.busyDelay();
-                if (!this.waitSclHigh()) return false;
+                if (bit === 7) {
+                    if (!this.waitSclHigh()) return false;
+                } else {
+                    this.writeBusPins(true, sdaHigh);
+                }
                 this.writeBusPins(false, sdaHigh);
-                this.busyDelay();
             }
             // Release SDA so slave can pull it LOW for ACK
             this.writeBusPins(false, true);
-            this.busyDelay();
             if (!this.waitSclHigh()) return false;
             const ack = this._lastSda === 0;
             this.writeBusPins(false, true);
-            this.busyDelay();
             return ack;
         }
 
-        private i2cReadByte(sendAck: boolean): number {
+        private i2cReadByte(sendAck: boolean, skipDataRead: boolean = false): number {
             if (!this._sdaOut) {
                 this.writeBusPins(false, true);
-                this.busyDelay();
             }
             let val = 0;
             for (let bit = 7; bit >= 0; bit--) {
-                if (!this.waitSclHigh()) return -1;
-                val = (val << 1) | this._lastSda;
+                if (!skipDataRead || bit === 7) {
+                    if (!this.waitSclHigh()) return -1;
+                    val = (val << 1) | this._lastSda;
+                } else {
+                    this.writeBusPins(true, true);
+                }
                 this.writeBusPins(false, true);
-                this.busyDelay();
             }
             // Send ACK (0) or NACK (1)
             const ackPinHigh = !sendAck;
             this.writeBusPins(false, ackPinHigh);
-            this.busyDelay();
             if (!this.waitSclHigh()) return -1;
             this.writeBusPins(false, ackPinHigh);
-            this.busyDelay();
             if (sendAck) {
                 this.writeBusPins(false, true);
-                this.busyDelay();
             }
             return val;
         }
@@ -541,7 +545,9 @@ namespace sensors {
                 this._lastIoctlResult = -3;
                 return [];
             }
-            this.ensureBufDisabled();
+            if (!this._busSynced || !this._sclOut || !this._sdaOut) {
+                this.ensureBufDisabled();
+            }
 
             const addr7 = addr & 0x7F;
             if (writeBuf && writeBuf.length > 0) {
@@ -570,9 +576,8 @@ namespace sensors {
                     this._lastIoctlResult = 0;
                     return [];
                 }
-                // Brief ioctl reads (~60 us total) for STM32 main() prepareAnswer() + EnableListen_IT();
+                // Brief ioctl read (~37 us) for STM32 main() prepareAnswer() + EnableListen_IT();
                 // if STM32 needs longer (e.g. during ADC calibration), attempt>0 falls back to pause(1).
-                this.readBusPins();
                 this.readBusPins();
             }
 
@@ -593,7 +598,7 @@ namespace sensors {
                 const bytes: number[] = [];
                 let ok = true;
                 for (let i = 0; i < wireReadLen; i++) {
-                    const b = this.i2cReadByte(i < wireReadLen - 1);
+                    const b = this.i2cReadByte(i < wireReadLen - 1, i >= readLen);
                     if (b < 0) {
                         ok = false;
                         break;
@@ -605,7 +610,6 @@ namespace sensors {
                     this._lastIoctlResult = -2;
                     return [];
                 }
-                this.busyDelay();
                 this._lastStatus = 0x08;
                 this._lastIoctlResult = 0;
                 if (bytes.length >= 2) this._lastBytes = [bytes[0], bytes[1]];
@@ -997,7 +1001,7 @@ namespace sensors {
 
             let bytes: number[] = [];
             for (let attempt = 0; attempt < 2; attempt++) {
-                bytes = this.tstTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 4);
+                bytes = this.tstTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 2);
                 if (!this.isNackBytes(bytes, pin)) {
                     break;
                 }

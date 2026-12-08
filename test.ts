@@ -1,4 +1,4 @@
-// === OCTOLINER v0.2.14 EV3-SAFE ADDR 0x52 (82) + SAFE KERNEL TST_PIN TEST (PORTS 1..4) ===
+// === OCTOLINER v0.2.15 EV3-SAFE ADDR 0x52 (82) + FAST SAFE TST_PIN TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using per-port /dev/lms_tst_pin (WITHOUT TST_PIN_ON or /dev/mem) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
 
@@ -16,7 +16,7 @@ function isValidUidStr(uid: string): boolean {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.14 SAFE", 1);
+    brick.showString("OCTOLINER v0.2.15 SAFE", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 
@@ -66,7 +66,7 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
 const tstInfo = ports[0].tstStatus();
 drawScanHeader(tstInfo);
 
-let firstScanPass = true;
+let startupScanPasses = 6;
 
 while (true) {
     let anyStuck = false;
@@ -84,16 +84,16 @@ while (true) {
         }
 
         const pins = s.busPins();
-        if (!firstScanPass && conn === 126 && pins === "1,0") {
+        if (startupScanPasses <= 0 && conn === 126 && pins === "1,0") {
             brick.showString(`P${portNum}[1,0] ${conn}:---     `, 4 + i);
             continue;
         }
 
         let probeAddr = 82;
         let slotStr = s.rawProbe(82, 0x11, -1);
-        if (slotStr !== "115,108,111,116" && slotStr !== "SCL_LOW" && slotStr !== "BUS_LOW" && slotStr !== "NO_TST") {
+        if (slotStr === "NACK_W") {
             const slot42 = s.rawProbe(42, 0x11, -1);
-            if (slot42 === "115,108,111,116" || slotStr === "NACK_W") {
+            if (slot42 === "115,108,111,116" || slot42 !== "NACK_W") {
                 probeAddr = 42;
                 slotStr = slot42;
             }
@@ -122,14 +122,14 @@ while (true) {
             if (addr > 0) {
                 runLive(s, portNum, addr, slotStr, uidStr);
                 drawScanHeader(tstInfo);
-                firstScanPass = true;
+                startupScanPasses = 6;
                 foundAndReturned = true;
                 break;
             }
         }
     }
 
-    firstScanPass = false;
+    if (startupScanPasses > 0) startupScanPasses--;
 
     if (!foundAndReturned) {
         if (anyStuck) {
