@@ -1,4 +1,4 @@
-// === OCTOLINER v0.2.13 SAFE KERNEL TST_PIN + ALL-PORTS TEST (PORTS 1..4) ===
+// === OCTOLINER v0.2.14 EV3-SAFE ADDR 0x52 (82) + SAFE KERNEL TST_PIN TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using per-port /dev/lms_tst_pin (WITHOUT TST_PIN_ON or /dev/mem) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
 
@@ -16,7 +16,7 @@ function isValidUidStr(uid: string): boolean {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.13 TST", 1);
+    brick.showString("OCTOLINER v0.2.14 SAFE", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 
@@ -89,7 +89,15 @@ while (true) {
             continue;
         }
 
-        const slotStr = s.rawProbe(42, 0x11, -1);
+        let probeAddr = 82;
+        let slotStr = s.rawProbe(82, 0x11, -1);
+        if (slotStr !== "115,108,111,116" && slotStr !== "SCL_LOW" && slotStr !== "BUS_LOW" && slotStr !== "NO_TST") {
+            const slot42 = s.rawProbe(42, 0x11, -1);
+            if (slot42 === "115,108,111,116" || slotStr === "NACK_W") {
+                probeAddr = 42;
+                slotStr = slot42;
+            }
+        }
         const afterPins = s.busPins();
         brick.showString(`P${portNum}[${afterPins}] ${conn}:${slotStr} `, 4 + i);
 
@@ -103,7 +111,7 @@ while (true) {
         let matched = (slotStr === "115,108,111,116");
         let uidStr = "";
         if (matched || afterPins === "1,1") {
-            uidStr = s.rawProbe(42, 0x00, -1);
+            uidStr = s.rawProbe(probeAddr, 0x00, -1);
             if (!matched && isValidUidStr(uidStr)) {
                 matched = true;
             }

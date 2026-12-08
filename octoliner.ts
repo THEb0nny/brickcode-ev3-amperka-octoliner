@@ -34,11 +34,15 @@ enum OctolinerEvent {
 //% groups='["Line", "Channels", "Configuration"]'
 namespace sensors {
 
-    const OCTOLINER_I2C_ADDR = 42; // 7-bit I2C address (0x2A)
+    const OCTOLINER_I2C_ADDR = 42;      // Factory 7-bit I2C address (0x2A)
+    const OCTOLINER_EV3_SAFE_ADDR = 82; // EV3-safe 7-bit I2C address (0x52, outside EV3 d_iic.c 0x01..0x50 autodetect!)
     const PIN_MAP = [4, 5, 6, 8, 7, 3, 2, 1]; // ADC pin mapping for channels 0..7 on STM32 MCU
 
     // Amperka GpioExpander / Octoliner I2C commands (i2cioCommands.h)
     const CMD_UID = 0x00;
+    const CMD_RESET_SLAVE = 0x01;
+    const CMD_CHANGE_I2C_ADDR = 0x02;
+    const CMD_SAVE_I2C_ADDR = 0x03;
     const CMD_PORT_MODE_OUTPUT = 0x07;
     const CMD_DIGITAL_WRITE_HIGH = 0x09;
     const CMD_ANALOG_WRITE = 0x0B;
@@ -181,8 +185,8 @@ namespace sensors {
             this._initialized = false;
             this._sensitivity = 208;
             this._lastPosition = 0;
-            this._address = OCTOLINER_I2C_ADDR;
-            this._wireAddress = OCTOLINER_I2C_ADDR;
+            this._address = OCTOLINER_EV3_SAFE_ADDR;
+            this._wireAddress = OCTOLINER_EV3_SAFE_ADDR;
             this._failCount = 0;
             this._okCount = 0;
             this._nackCount = 0;
@@ -681,10 +685,73 @@ namespace sensors {
         }
 
         /**
-         * Initializes sensor hardware: wakes STM32 out of boot loop, configures PWM frequency,
-         * enables IR illumination, sets sensitivity, and verifies ACK communication.
+         * Changes the sensor's hardware 7-bit I2C address (8..119) via CHANGE_I2C_ADDR (0x02),
+         * verifies it replies on the new address, and optionally commits it to STM32 flash via SAVE_I2C_ADDR (0x03).
+         */
+        public changeHardwareAddress(newAddr: number, saveToFlash: boolean = true): boolean {
+            const target = newAddr & 0x7F;
+            if (target < 8 || target > 119) return false;
+            this.wakeDriver(true);
+            const oldAddr = this._wireAddress & 0x7F;
+            if (oldAddr === target) {
+                return this.probeWireAddress(target);
+            }
+
+            // Ensure STM32 is awake out of while (!recieveMessageFlag) boot ADC calibration loop
+            this.sendWriteCmd(oldAddr, [CMD_PWM_FREQ, 0x1F, 0x40]);
+            pause(25);
+            ensureBusBackend(this._port, true, true);
+            this.ensureBufDisabled();
+
+            // 1. Switch STM32 I2C1 slave address in RAM
+            this.sendWriteCmd(oldAddr, [CMD_CHANGE_I2C_ADDR, target]);
+            pause(50);
+            ensureBusBackend(this._port, true, true);
+            this.ensureBufDisabled();
+
+            // 2. Verify STM32 responds on the new address BEFORE writing flash
+            if (!this.probeWireAddress(target)) {
+                return false;
+            }
+            this._wireAddress = target;
+            this._address = target;
+
+            // 3. Persist new address to STM32 internal flash (only after verification passed)
+            if (saveToFlash) {
+                this.sendWriteCmd(target, [CMD_SAVE_I2C_ADDR]);
+                pause(100);
+                ensureBusBackend(this._port, true, true);
+                this.ensureBufDisabled();
+                if (!this.probeWireAddress(target)) {
+                    pause(50);
+                    ensureBusBackend(this._port, true, true);
+                    this.ensureBufDisabled();
+                    if (!this.probeWireAddress(target)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Restores the sensor's hardware I2C address in STM32 flash back to factory default 42 (0x2A).
+         */
+        public restoreFactoryAddress(): boolean {
+            return this.changeHardwareAddress(OCTOLINER_I2C_ADDR, true);
+        }
+
+        /**
+         * Initializes sensor hardware: migrates factory address (42/66) once to EV3-safe 82 (0x52) so
+         * EV3 d_iic.c (0x01..0x50 8-byte scan) can never lock STM32 in SCL_LOW, then configures PWM/IR/sensitivity.
          */
         private initHardware() {
+            if (this._wireAddress === OCTOLINER_I2C_ADDR || this._wireAddress === 66) {
+                if (this.changeHardwareAddress(OCTOLINER_EV3_SAFE_ADDR, true)) {
+                    control.dmesg(`Octoliner migrated to EV3-safe addr ${this._wireAddress} on port ${this.port()}`);
+                }
+            }
+
             this.configureHardware(this._wireAddress);
             // Re-suppress d_iic.c after configureHardware()'s 25ms pause in case lms2012 just noticed plug-in
             ensureBusBackend(this._port, true, true);
@@ -781,20 +848,27 @@ namespace sensors {
         }
 
         /**
-         * Probes only the common 7-bit Octoliner addresses (42, 66) without scanning 1..127.
+         * Probes EV3-safe (82 / 0x52) and factory (42 / 0x2A, 66 / 0x42) Octoliner addresses without scanning 1..127.
          * Returns the responding address or -1 if none found.
          */
         public quickConnect(forceWake: boolean = true): number {
             this.wakeDriver(forceWake);
             const cur = this._wireAddress & 0x7F;
-            const quickAddrs = [cur, 42, 66];
+            const quickAddrs = [cur, OCTOLINER_EV3_SAFE_ADDR, OCTOLINER_I2C_ADDR, 66];
             for (let pass = 0; pass < 2; pass++) {
                 if (pass === 1) {
                     if (!this.recoverBus(cur)) break;
                 }
                 for (let i = 0; i < quickAddrs.length; i++) {
                     const wire = quickAddrs[i];
-                    if (i > 0 && wire === cur) continue;
+                    let dup = false;
+                    for (let j = 0; j < i; j++) {
+                        if (quickAddrs[j] === wire) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (dup) continue;
                     if (this.probeWireAddress(wire)) {
                         this._wireAddress = wire;
                         this._address = wire;
