@@ -71,7 +71,7 @@ namespace sensors {
     const SENSOR_PINS_MASK_LO = 0xFE;
 
     // EV3 kernel compatibility constants:
-    // Uses per-port /dev/lms_tst_pin (TST_PIN_WRITE / TST_PIN_READ) WITHOUT TST_PIN_ON or /dev/mem,
+    // Uses per-port /dev/lms_tst_pin (TST_PIN_WRITE / TST_PIN_READ) without TST_PIN_ON,
     // keeping TestMode == 0 so NXT analog sensors, EV3 sensors, motor encoders, and power rails stay untouched.
     // Per-port IIC_SET_CONN stops d_iic.c 8-byte autodetect (which locks STM32 in TXIS) ONLY on Octoliner's port.
     const ANALOG_OFF_IN_DCM = 5156;
@@ -273,7 +273,7 @@ namespace sensors {
         }
 
         /**
-         * Ensures /dev/mem GPIO (or /dev/lms_tst_pin fallback) is ready and kernel d_iic is idle on this port.
+         * Ensures /dev/lms_tst_pin is ready and kernel d_iic is idle on this port.
          */
         private wakeDriver(force: boolean = false) {
             if (!ensureBusBackend(this._port, true, force)) return;
@@ -349,7 +349,7 @@ namespace sensors {
         }
 
         /**
-         * Returns bus backend initialization status string for diagnostics ("MEM:OK" or "TST:OK(...)").
+         * Returns bus backend initialization status string for diagnostics ("TST:SAFE" or "NO TST").
          */
         public tstStatus(): string {
             ensureBusBackend(this._port, false);

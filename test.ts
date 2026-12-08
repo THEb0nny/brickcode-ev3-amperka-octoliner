@@ -1,5 +1,5 @@
 // === OCTOLINER v0.2.21 UNIFIED linePosition(Fast / Analog) TEST (PORTS 1..4) ===
-// Scans Ports 1..4 using per-port /dev/lms_tst_pin (WITHOUT TST_PIN_ON or /dev/mem) and per-port IIC_SET_CONN suppression.
+// Scans Ports 1..4 using per-port /dev/lms_tst_pin (without TST_PIN_ON) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
 // Live controls: ENTER toggles Fast (~6ms) / Analog (~45ms smooth CoG), UP/DOWN adjusts sensitivity.
 
