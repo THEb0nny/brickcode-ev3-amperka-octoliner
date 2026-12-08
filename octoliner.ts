@@ -60,6 +60,7 @@ namespace sensors {
     const CMD_PORT_MODE_OUTPUT = 0x07;
     const CMD_DIGITAL_READ = 0x08;
     const CMD_DIGITAL_WRITE_HIGH = 0x09;
+    const CMD_DIGITAL_WRITE_LOW = 0x0A;
     const CMD_ANALOG_WRITE = 0x0B;
     const CMD_ANALOG_READ = 0x0C;
     const CMD_PWM_FREQ = 0x0D;
@@ -720,12 +721,9 @@ namespace sensors {
             // 1. Set PWM frequency (8000 Hz: 0x1F40)
             this.sendWriteCmd(addr, [CMD_PWM_FREQ, 0x1F, 0x40]);
 
-            // 2. Turn on IR LED illumination pin (Pin 9)
-            // Compatible with Octoliner v2 (OUTPUT HIGH) and v1 (PWM brightness):
+            // 2. Turn on IR LED illumination pin (Pin 9, OUTPUT HIGH for both Octoliner v1 & v2)
             this.sendWriteCmd(addr, [CMD_PORT_MODE_OUTPUT, 0x02, 0x00]);
             this.sendWriteCmd(addr, [CMD_DIGITAL_WRITE_HIGH, 0x02, 0x00]);
-            // In v1, IR LEDs are driven via PWM on pin 9 (65535 = full brightness)
-            this.sendWriteCmd(addr, [CMD_ANALOG_WRITE, 9, 0xFF, 0xFF]);
 
             // 3. Set sensitivity via PWM on Pin 0 (0..65535)
             const val16 = (this._sensitivity << 8) | this._sensitivity;
@@ -855,23 +853,22 @@ namespace sensors {
         }
 
         /**
-         * Sets IR LED illumination brightness (0 to 255). Default is 255.
-         * Particularly useful for Octoliner v1 which supports PWM brightness control.
-         * @param value brightness level from 0 to 255
+         * Turns the IR illumination LEDs on or off (Pin 9, works identically on Octoliner v1 and v2).
+         * Turning IR light off saves ~60-80 mA when the sensor is idle.
+         * @param on true to turn IR light ON, false to turn OFF
          */
-        //% blockId=octoliner_set_brightness
-        //% block="set %this brightness to %value"
-        //% value.min=0 value.max=255 value.defl=255
+        //% blockId=octoliner_set_ir_light
+        //% block="set %this IR light %on"
+        //% on.shadow="toggleOnOff"
+        //% on.defl=true
         //% group="Configuration"
         //% weight=15
         //% this.fieldEditor="images"
         //% this.fieldOptions.columns="4"
         //% this.fieldOptions.width="300"
-        public setBrightness(value: number) {
+        public setIRLight(on: boolean) {
             this.ensureInit();
-            const b = Math.max(0, Math.min(255, value));
-            const val16 = (b << 8) | b;
-            this.sendWriteCmd(this._wireAddress, [CMD_ANALOG_WRITE, 9, (val16 >> 8) & 0xFF, val16 & 0xFF]);
+            this.sendWriteCmd(this._wireAddress, [on ? CMD_DIGITAL_WRITE_HIGH : CMD_DIGITAL_WRITE_LOW, 0x02, 0x00]);
         }
 
         /**

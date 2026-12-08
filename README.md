@@ -104,10 +104,10 @@ let cached = sensors.octoliner4.lastChannels(); // кэш без нового I2
 ```
 Чем темнее поверхность, тем выше значение (`0` — яркий белый, `4095` — чёрный).
 
-### Настройка чувствительности, яркости и адреса
+### Настройка чувствительности, ИК-подсветки и адреса
 ```typescript
 sensors.octoliner4.setSensitivity(208); // 0..255 (по умолчанию 208)
-sensors.octoliner4.setBrightness(255);  // яркость ИК-светодиодов 0..255 (для v1; на v2 пин 9 просто включён)
+sensors.octoliner4.setIRLight(true);    // вкл/выкл ИК-подсветки (одинаково на v1 и v2)
 sensors.octoliner4.setAddress(82);      // задать 7-битный I2C-адрес (по умолчанию 82)
 let found = sensors.octoliner4.scanAddress(); // поиск датчика на порту
 sensors.octoliner4.restoreFactoryAddress();   // вернуть заводской адрес 42 во flash
