@@ -43,12 +43,19 @@ namespace sensors {
     const CMD_RESET_SLAVE = 0x01;
     const CMD_CHANGE_I2C_ADDR = 0x02;
     const CMD_SAVE_I2C_ADDR = 0x03;
+    const CMD_PORT_MODE_INPUT = 0x04;
     const CMD_PORT_MODE_OUTPUT = 0x07;
+    const CMD_DIGITAL_READ = 0x08;
     const CMD_DIGITAL_WRITE_HIGH = 0x09;
     const CMD_ANALOG_WRITE = 0x0B;
     const CMD_ANALOG_READ = 0x0C;
     const CMD_PWM_FREQ = 0x0D;
     const CMD_SAY_SLOT = 0x11;
+
+    // Virtual port bitmask for Octoliner's 8 sensor pins (pins 1..8 = 0x01FE).
+    // Leaves Pin 0 (PWM sensitivity) and Pin 9 (IR LEDs) untouched.
+    const SENSOR_PINS_MASK_HI = 0x01;
+    const SENSOR_PINS_MASK_LO = 0xFE;
 
     // EV3 kernel compatibility constants:
     // Uses per-port /dev/lms_tst_pin (TST_PIN_WRITE / TST_PIN_READ) WITHOUT TST_PIN_ON or /dev/mem,
@@ -184,6 +191,8 @@ namespace sensors {
         private _busSynced: boolean;
         private _spinAcc: number;
         private _lastValues: number[];
+        private _digitalInputReady: boolean;
+        private _lastMask: number;
 
         constructor(port: number) {
             super(port);
@@ -217,6 +226,8 @@ namespace sensors {
             this._busSynced = false;
             this._spinAcc = 0;
             this._lastValues = [-1, -1, -1, -1, -1, -1, -1, -1];
+            this._digitalInputReady = false;
+            this._lastMask = -1;
             // Do NOT call _setMode(0): that invokes setI2cMode() and wakes d_iic 8-byte autodetect!
             this.realMode = 0;
             this.mode = 0;
@@ -537,8 +548,8 @@ namespace sensors {
         /**
          * Open-drain bit-bang I2C transaction over /dev/lms_tst_pin:
          * - Write phase ends in a real STOP condition so STM32 triggers STOPF -> prepareAnswer().
-         * - Read phase waits briefly for STM32 main() re-arming and always clocks 4 bytes + NACK + STOP
-         *   (matching STM32 HAL_I2C_Slave_Sequential_Transmit_IT(..., 4, I2C_FIRST_AND_LAST_FRAME)).
+         * - Read phase clocks only the requested byte count (2 for 16-bit reads, 4 for 32-bit reads)
+         *   followed by NACK + STOP (verified in STM32 HAL I2C_ITSlaveCplt -> I2C_ITListenCplt).
          */
         private tstTransaction(addr: number, writeBuf: number[], readLen: number): number[] {
             if (!ensureBusBackend(this._port, true)) {
@@ -583,7 +594,7 @@ namespace sensors {
 
             if (readLen <= 0) return [];
 
-            const wireReadLen = 4;
+            const wireReadLen = Math.min(4, Math.max(1, readLen));
             for (let attempt = 0; attempt < 4; attempt++) {
                 if (!this.i2cStart()) {
                     this._lastIoctlResult = -4;
@@ -636,6 +647,26 @@ namespace sensors {
             if (bytes[0] === 0xFF && bytes[1] === 0xFF) return true;
             if (bytes[0] > 0x0F) return true;
             return false;
+        }
+
+        /**
+         * Checks if the received byte array from DIGITAL_READ (0x08) is valid.
+         * STM32 i2cio-firmware has GPIO_COUNT = 10 (pins 0..9), so upper 6 bits (15..10) are always 0.
+         */
+        private isValidDigitalPort(bytes: number[]): boolean {
+            if (!bytes || bytes.length < 2) return false;
+            if ((bytes[0] & 0xFC) !== 0) return false;
+            return true;
+        }
+
+        /**
+         * Switches ONLY Octoliner sensor pins 1..8 (0x01FE) to digital Schmitt-trigger input mode
+         * for single-transaction ~5-7 ms reads. Leaves Pin 0 (PWM sensitivity) and Pin 9 (IR LEDs) untouched.
+         */
+        private ensureDigitalInputMode() {
+            if (this._digitalInputReady) return;
+            this.sendWriteCmd(this._wireAddress, [CMD_PORT_MODE_INPUT, SENSOR_PINS_MASK_HI, SENSOR_PINS_MASK_LO]);
+            this._digitalInputReady = true;
         }
 
         /**
@@ -750,6 +781,7 @@ namespace sensors {
          * EV3 d_iic.c (0x01..0x50 8-byte scan) can never lock STM32 in SCL_LOW, then configures PWM/IR/sensitivity.
          */
         private initHardware() {
+            this._digitalInputReady = false;
             if (this._wireAddress === OCTOLINER_I2C_ADDR || this._wireAddress === 66) {
                 if (this.changeHardwareAddress(OCTOLINER_EV3_SAFE_ADDR, true)) {
                     control.dmesg(`Octoliner migrated to EV3-safe addr ${this._wireAddress} on port ${this.port()}`);
@@ -839,6 +871,14 @@ namespace sensors {
             this._address = address & 0x7F;
             this._wireAddress = this._address;
             this._initialized = false;
+            this._digitalInputReady = false;
+        }
+
+        /**
+         * Returns the currently configured sensitivity (0 to 255).
+         */
+        public sensitivity(): number {
+            return this._sensitivity;
         }
 
         /**
@@ -849,6 +889,7 @@ namespace sensors {
             this._wireAddress = wireAddr & 0xFF;
             this._address = this._wireAddress;
             this._initialized = false;
+            this._digitalInputReady = false;
         }
 
         /**
@@ -996,6 +1037,7 @@ namespace sensors {
         //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
         public readChannel(channel: OctolinerChannel): number {
             this.ensureInit();
+            this._digitalInputReady = false;
             const ch = channel & 7;
             const pin = PIN_MAP[ch];
 
@@ -1013,6 +1055,7 @@ namespace sensors {
                 this._failCount++;
                 if (this._failCount > 10) {
                     this._initialized = false;
+                    this._digitalInputReady = false;
                     this._failCount = 0;
                 }
                 this._lastValues[ch] = -1;
@@ -1029,11 +1072,18 @@ namespace sensors {
         }
 
         /**
-         * Returns cached values from the latest readAllChannels() / readBitmask() / linePosition()
-         * call without triggering extra I2C reads.
+         * Returns cached values from the latest readAllChannels() / readBitmask() / linePosition() /
+         * fastBitmask() / fastLinePosition() call without triggering extra I2C reads.
          */
         public lastChannels(): number[] {
             return this._lastValues.slice();
+        }
+
+        /**
+         * Returns cached 8-bit line mask from the latest bitmask/position read (-1 if last read failed).
+         */
+        public lastBitmask(): number {
+            return this._lastMask;
         }
 
         /**
@@ -1046,6 +1096,109 @@ namespace sensors {
                 result.push(this.readChannel(i));
             }
             return result;
+        }
+
+        private positionFromMask(mask: number): number {
+            if (mask <= 0) {
+                // Line lost: maintain the last detected side
+                return this._lastPosition >= 0 ? 100 : -100;
+            }
+
+            let weightedSum = 0;
+            let count = 0;
+
+            // Channel weights centered around midpoint: from -3.5 (channel 0) to +3.5 (channel 7)
+            for (let i = 0; i < 8; i++) {
+                if ((mask & (1 << (7 - i))) !== 0) {
+                    weightedSum += (i - 3.5);
+                    count++;
+                }
+            }
+
+            if (count === 0) {
+                return this._lastPosition >= 0 ? 100 : -100;
+            }
+
+            // Scale to -100 .. +100
+            const pos = Math.round((weightedSum / (count * 3.5)) * 100);
+            this._lastPosition = pos;
+            return pos;
+        }
+
+        /**
+         * Reads all 8 line sensors in a SINGLE hardware I2C transaction (~5-7 ms, ~150+ Hz)
+         * via STM32 CMD_DIGITAL_READ (0x08). Returns 0..255 mask (bit 7 = ch 0 .. bit 0 = ch 7),
+         * or -1 on I2C failure. Tune black/white switching level via setSensitivity().
+         */
+        private readFastBitmaskRaw(): number {
+            this.ensureInit();
+            this.ensureDigitalInputMode();
+
+            let bytes: number[] = [];
+            for (let attempt = 0; attempt < 2; attempt++) {
+                bytes = this.tstTransaction(this._wireAddress, [CMD_DIGITAL_READ], 2);
+                if (this.isValidDigitalPort(bytes)) {
+                    break;
+                }
+                pause(1);
+            }
+
+            if (!this.isValidDigitalPort(bytes)) {
+                this._nackCount++;
+                this._failCount++;
+                this._digitalInputReady = false;
+                if (this._failCount > 10) {
+                    this._initialized = false;
+                    this._failCount = 0;
+                }
+                this._lastMask = -1;
+                for (let i = 0; i < 8; i++) {
+                    this._lastValues[i] = -1;
+                }
+                return -1;
+            }
+
+            this._okCount++;
+            this._failCount = 0;
+            const rawPort = ((bytes[0] << 8) | bytes[1]) & 0x03FF;
+            let mask = 0;
+            for (let i = 0; i < 8; i++) {
+                const isBlack = ((rawPort >> PIN_MAP[i]) & 1) !== 0;
+                mask = (mask << 1) | (isBlack ? 1 : 0);
+                this._lastValues[i] = isBlack ? 4095 : 0;
+            }
+            this._lastMask = mask;
+            return mask;
+        }
+
+        /**
+         * Fast (~5-7 ms) 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
+         * Bit 7 corresponds to channel 0 (far left), bit 0 corresponds to channel 7 (far right).
+         * Adjust the switching threshold with setSensitivity().
+         */
+        //% blockId=octoliner_fast_bitmask
+        //% block="%this fast binary pattern"
+        //% block.loc.ru="быстрая битовая маска %this"
+        //% group="Line" weight=55
+        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        public fastBitmask(): number {
+            const mask = this.readFastBitmaskRaw();
+            return mask < 0 ? 0 : mask;
+        }
+
+        /**
+         * Fast (~5-7 ms, ~150+ Hz) line position from -100 to +100 for high-speed PID line following.
+         * Reads all 8 sensors in a single STM32 DIGITAL_READ (0x08) transaction.
+         * Adjust sensitivity via setSensitivity() if needed for your mounting height.
+         */
+        //% blockId=octoliner_fast_line_position
+        //% block="%this fast line position"
+        //% block.loc.ru="быстрое положение линии на %this"
+        //% group="Line" weight=95
+        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        public fastLinePosition(): number {
+            const mask = this.readFastBitmaskRaw();
+            return this.positionFromMask(mask);
         }
 
         /**
@@ -1071,7 +1224,10 @@ namespace sensors {
                 }
             }
 
-            if (validCount === 0) return 0;
+            if (validCount === 0) {
+                this._lastMask = -1;
+                return 0;
+            }
 
             // Dynamic threshold midway between minimum and maximum readings
             const threshold = minVal + ((maxVal - minVal) >> 1);
@@ -1079,6 +1235,7 @@ namespace sensors {
             for (let i = 0; i < 8; i++) {
                 mask = (mask << 1) | (vals[i] > threshold ? 1 : 0);
             }
+            this._lastMask = mask;
             return mask;
         }
 
@@ -1095,27 +1252,7 @@ namespace sensors {
         //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
         public linePosition(): number {
             const mask = this.readBitmask();
-
-            if (mask === 0) {
-                // Line lost: maintain the last detected side
-                return this._lastPosition >= 0 ? 100 : -100;
-            }
-
-            let weightedSum = 0;
-            let count = 0;
-
-            // Channel weights centered around midpoint: from -3.5 (channel 0) to +3.5 (channel 7)
-            for (let i = 0; i < 8; i++) {
-                if ((mask & (1 << (7 - i))) !== 0) {
-                    weightedSum += (i - 3.5);
-                    count++;
-                }
-            }
-
-            // Scale to -100 .. +100
-            const pos = Math.round((weightedSum / (count * 3.5)) * 100);
-            this._lastPosition = pos;
-            return pos;
+            return this.positionFromMask(mask);
         }
 
         /**
