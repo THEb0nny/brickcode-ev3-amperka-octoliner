@@ -1,4 +1,4 @@
-// === OCTOLINER v0.2.16 FAST ~6ms DIGITAL MODE + ANALOG MODE TEST (PORTS 1..4) ===
+// === OCTOLINER v0.2.17 FAST ~6ms DIGITAL MODE + ANALOG MODE TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using per-port /dev/lms_tst_pin (WITHOUT TST_PIN_ON or /dev/mem) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
 // Live controls: ENTER toggles FAST (~5-7 ms, 1x I2C) / ANALOG (~48 ms, 8x ADC), UP/DOWN adjusts sensitivity.
