@@ -1,58 +1,109 @@
-// === OCTOLINER v0.2.6 OPEN-DRAIN TST_PIN I2C TEST (PORT 4 & PORT 1 ONLY) ===
-// Uses /dev/lms_tst_pin direct open-drain I2C bit-banging with real clock stretching & real STOP,
-// disabling EV3 d_analog DCM & d_iic 8-byte autodetect (which freezes STM32 I2C1 in TXIS).
-// Checks Port 4 and Port 1 only.
+// === OCTOLINER v0.2.7 ALL-PORTS TST_PIN TEST (PORTS 1, 2, 3, 4) ===
+// Scans Ports 1..4 using /dev/lms_tst_pin open-drain I2C bit-banging.
+// Automatically returns to port scanning if the sensor is unplugged so you can test
+// all 4 ports sequentially in one run without restarting the program.
 
-const p4 = sensors.octoliner4;
-const p1 = sensors.octoliner1;
+const ports: sensors.OctolinerSensor[] = [
+    sensors.octoliner1,
+    sensors.octoliner2,
+    sensors.octoliner3,
+    sensors.octoliner4
+];
 
-function runLive(sensor: sensors.OctolinerSensor, portLabel: string, addr: number, slotStr: string, uidStr: string) {
+function isValidUidStr(uid: string): boolean {
+    return uid !== "BUS_LOW" && uid !== "SCL_LOW" && uid !== "NACK_W" &&
+        uid !== "NACK_R" && uid !== "NACK_D" && uid !== "NO_TST" && uid !== "ERR";
+}
+
+function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString(`OK! ${portLabel} Addr=${addr}      `, 1);
+    brick.showString("OCTOLINER v0.2.7 PORTS", 1);
+    brick.showString(`${tstStr}              `, 2);
+}
+
+function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number, slotStr: string, uidStr: string) {
+    brick.clearScreen();
+    brick.showString(`OK! PORT ${portNum} Addr=${addr}      `, 1);
     brick.showString(`SLOT:${slotStr}      `, 2);
     brick.showString(`UID:${uidStr}       `, 3);
+    brick.showString("Unplug to test next...", 12);
+
+    let disconnectFrames = 0;
     while (true) {
         const vals = sensor.readAllChannels();
+        let anyValid = false;
+        for (let i = 0; i < 8; i++) {
+            if (vals[i] >= 0) {
+                anyValid = true;
+                break;
+            }
+        }
+        if (!anyValid) {
+            disconnectFrames++;
+            if (disconnectFrames >= 3) {
+                sensor.setAddress(addr);
+                return;
+            }
+        } else {
+            disconnectFrames = 0;
+        }
+
         brick.showString(`0-3:${vals[0]} ${vals[1]} ${vals[2]} ${vals[3]}        `, 5);
         brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 6);
-        brick.showString(`Pos:${sensor.linePosition()}          `, 8);
+        if (anyValid) {
+            brick.showString(`Pos:${sensor.linePosition()}          `, 8);
+        } else {
+            brick.showString("Pos:--- (unplugged)   ", 8);
+        }
         brick.showString(`${sensor.debugInfo()}        `, 10);
         pause(120);
     }
 }
 
-brick.showString("OCTOLINER v0.2.6 TST", 1);
-brick.showString(`${p4.tstStatus()}          `, 2);
+const tstInfo = ports[0].tstStatus();
+drawScanHeader(tstInfo);
 
 while (true) {
-    const pins4 = p4.busPins();
-    const s4 = p4.rawProbe(42, 0x11, -1);
-    const u4 = p4.rawProbe(42, 0x00, -1);
-    brick.showString(`P4[${pins4}] S:${s4}        `, 4);
-    brick.showString(`U4:${u4}               `, 5);
-    if (s4 === "115,108,111,116" || (u4 !== "BUS_LOW" && u4 !== "SCL_LOW" && u4 !== "NACK_W" && u4 !== "NACK_R" && u4 !== "NO_TST" && u4 !== "ERR")) {
-        const a4 = p4.quickConnect(false);
-        if (a4 > 0) {
-            runLive(p4, "PORT 4", a4, s4, u4);
+    let anyStuck = false;
+    let foundAndReturned = false;
+
+    for (let i = 0; i < ports.length; i++) {
+        const s = ports[i];
+        const portNum = i + 1;
+        const pins = s.busPins();
+        const slotStr = s.rawProbe(42, 0x11, -1);
+        brick.showString(`P${portNum}[${pins}] ${slotStr}          `, 4 + i);
+
+        if (slotStr === "SCL_LOW" || slotStr === "NACK_W") {
+            anyStuck = true;
+        }
+
+        let matched = (slotStr === "115,108,111,116");
+        let uidStr = "";
+        if (matched || pins === "1,1") {
+            uidStr = s.rawProbe(42, 0x00, -1);
+            if (!matched && isValidUidStr(uidStr)) {
+                matched = true;
+            }
+        }
+
+        if (matched) {
+            const addr = s.quickConnect(false);
+            if (addr > 0) {
+                runLive(s, portNum, addr, slotStr, uidStr);
+                drawScanHeader(tstInfo);
+                foundAndReturned = true;
+                break;
+            }
         }
     }
 
-    const pins1 = p1.busPins();
-    const s1 = p1.rawProbe(42, 0x11, -1);
-    const u1 = p1.rawProbe(42, 0x00, -1);
-    brick.showString(`P1[${pins1}] S:${s1}        `, 7);
-    brick.showString(`U1:${u1}               `, 8);
-    if (s1 === "115,108,111,116" || (u1 !== "BUS_LOW" && u1 !== "SCL_LOW" && u1 !== "NACK_W" && u1 !== "NACK_R" && u1 !== "NO_TST" && u1 !== "ERR")) {
-        const a1 = p1.quickConnect(false);
-        if (a1 > 0) {
-            runLive(p1, "PORT 1", a1, s1, u1);
+    if (!foundAndReturned) {
+        if (anyStuck) {
+            brick.showString("Replug sensor if stuck", 10);
+        } else {
+            brick.showString("Plug in Port 1..4...  ", 10);
         }
+        pause(250);
     }
-
-    if (s4 === "SCL_LOW" || s4 === "NACK_W" || s1 === "SCL_LOW" || s1 === "NACK_W") {
-        brick.showString("Replug sensor cable!  ", 10);
-    } else {
-        brick.showString("Plug P4 or P1...      ", 10);
-    }
-    pause(300);
 }
