@@ -34,15 +34,12 @@ enum OctolinerEvent {
  * Reading mode for Octoliner line position
  */
 enum OctolinerMode {
-    //% block="fast (~6 ms)"
-    //% block.loc.ru="быстрый (~6 мс)"
+    //% block="fast"
+    //% block.loc.ru="быстрый"
     Fast = 0,
-    //% block="smooth analog (~45 ms)"
-    //% block.loc.ru="плавный аналоговый (~45 мс)"
-    SmoothAnalog = 1,
-    //% block="binary analog (~45 ms)"
-    //% block.loc.ru="аналоговый по маске (~45 мс)"
-    BinaryAnalog = 2
+    //% block="analog"
+    //% block.loc.ru="аналоговый"
+    Analog = 1
 }
 
 //% block="Octoliner"
@@ -1339,7 +1336,7 @@ namespace sensors {
         /**
          * Returns line position relative to sensor center, from -100 (far left) to +100 (far right).
          * 0 means line is directly centered. If line is completely lost, returns the last known side (-100 or +100).
-         * @param mode reading mode: Fast (~6 ms, single digital read), SmoothAnalog (~45 ms, weighted 12-bit CoG), or BinaryAnalog (~45 ms, dynamic-threshold mask)
+         * @param mode reading mode: Fast (~6 ms, single digital read) or Analog (~45 ms, smooth weighted 12-bit CoG)
          */
         //% blockId=octoliner_line_position
         //% block="%this line position %mode"
@@ -1351,14 +1348,10 @@ namespace sensors {
         //% this.fieldOptions.columns="4"
         //% this.fieldOptions.width="300"
         public linePosition(mode: OctolinerMode = OctolinerMode.Fast): number {
-            if (mode === OctolinerMode.Fast) {
-                const mask = this.readFastBitmaskRaw();
-                return this.positionFromMask(mask);
-            }
-            if (mode === OctolinerMode.SmoothAnalog) {
+            if (mode === OctolinerMode.Analog) {
                 return this.readSmoothAnalogPosition();
             }
-            const mask = this.readBitmask();
+            const mask = this.readFastBitmaskRaw();
             return this.positionFromMask(mask);
         }
 
