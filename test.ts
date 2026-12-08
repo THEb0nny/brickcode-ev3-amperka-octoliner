@@ -1,6 +1,6 @@
-// === OCTOLINER v0.2.9 /dev/mem GPIO + ALL-PORTS TEST (PORTS 1..4) ===
+// === OCTOLINER v0.2.10 /dev/mem GPIO + ALL-PORTS TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using direct AM1808 GPIO (/dev/mem) open-drain I2C without disabling NXT/EV3 sensors or encoders.
-// Runs a fast single-pass control cycle (reads 8 channels once via linePosition() and shows dt ms).
+// Fixes d_iic PINLow BufDisable latch + lms2012 background replug re-arm race, and shows battery voltage.
 
 const ports: sensors.OctolinerSensor[] = [
     sensors.octoliner1,
@@ -15,9 +15,10 @@ function isValidUidStr(uid: string): boolean {
 }
 
 function drawScanHeader(tstStr: string) {
+    const v = Math.round(brick.batteryInfo(BatteryProperty.Voltage) * 100) / 100;
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.9 MEM ", 1);
-    brick.showString(`${tstStr}              `, 2);
+    brick.showString("OCTOLINER v0.2.10 MEM", 1);
+    brick.showString(`${tstStr} Bat:${v}V   `, 2);
 }
 
 function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number, slotStr: string, uidStr: string) {
@@ -119,6 +120,6 @@ while (true) {
         } else {
             brick.showString("Plug in Port 1..4...  ", 10);
         }
-        pause(250);
+        pause(50);
     }
 }

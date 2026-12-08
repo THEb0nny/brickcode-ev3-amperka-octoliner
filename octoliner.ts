@@ -85,6 +85,9 @@ namespace sensors {
     let _tstUartMM: MMap = null;
     let _i2cConnMM: MMap = null;
     let _claimedPorts: boolean[] = [false, false, false, false];
+    let _portLastConn: number[] = [-1, -1, -1, -1];
+    let _portQuietUntil: number[] = [0, 0, 0, 0];
+    let _portLastQuietCall: number[] = [0, 0, 0, 0];
     let _tstInitMsg = "INIT";
 
     function disableKernelI2cForPort(port: number) {
@@ -105,7 +108,39 @@ namespace sensors {
         _i2cConnMM.ioctl(IIC_SET_CONN, devcon);
     }
 
-    function ensureBusBackend(port: number, claimPort: boolean): boolean {
+    function ensurePortQuiet(port: number, force: boolean) {
+        if (_backendMode !== BACKEND_MEM || port < 0 || port >= 4) return;
+        const conn = _analogMM ? _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + port) : -1;
+        const now = control.millis();
+        const firstClaim = !_claimedPorts[port];
+        _claimedPorts[port] = true;
+
+        const connChanged = conn !== _portLastConn[port];
+        if (connChanged) {
+            _portLastConn[port] = conn;
+            if (conn === 120) {
+                // lms2012 c_input.c wakes d_iic.c (~10-50ms after InConn becomes 120),
+                // and d_iic waits 500ms before probing 0x2A. Suppress it across that window.
+                _portQuietUntil[port] = now + 600;
+            }
+        }
+
+        if (force || firstClaim || connChanged) {
+            disableKernelI2cForPort(port);
+            _portLastQuietCall[port] = now;
+            if (conn === 120 && (force || firstClaim)) {
+                pause(4); // Let d_iic.c 2ms hrtimer run IIC_EXIT -> IicPortDisable
+            }
+            return;
+        }
+
+        if (conn === 120 && now < _portQuietUntil[port] && (now - _portLastQuietCall[port]) >= 50) {
+            disableKernelI2cForPort(port);
+            _portLastQuietCall[port] = now;
+        }
+    }
+
+    function ensureBusBackend(port: number, claimPort: boolean, forceQuiet: boolean = false): boolean {
         if (!_tstInitTried) {
             _tstInitTried = true;
             _analogMM = control.mmap("/dev/lms_analog", ANALOG_MMAP_SIZE, 0);
@@ -139,11 +174,8 @@ namespace sensors {
             }
         }
 
-        if (_tstReady && claimPort && port >= 0 && port < 4 && !_claimedPorts[port]) {
-            _claimedPorts[port] = true;
-            if (_backendMode === BACKEND_MEM) {
-                disableKernelI2cForPort(port);
-            }
+        if (_tstReady && claimPort) {
+            ensurePortQuiet(port, forceQuiet);
         }
         return _tstReady;
     }
@@ -273,19 +305,16 @@ namespace sensors {
          * Ensures /dev/mem GPIO (or /dev/lms_tst_pin fallback) is ready and kernel d_iic is idle on this port.
          */
         private wakeDriver(force: boolean = false) {
-            if (!ensureBusBackend(this._port, true)) return;
-            if (force && _backendMode === BACKEND_MEM) {
-                disableKernelI2cForPort(this._port);
-            }
+            if (!ensureBusBackend(this._port, true, force)) return;
             this.ensureBufDisabled();
         }
 
         private ensureBufDisabled() {
             if (_backendMode !== BACKEND_MEM || !_gpioMM) return;
-            // Drive BufDisable HIGH (output) so EV3 analog/UART driver buffer is disconnected from Pin 5/6
+            // Always assert BufDisable HIGH on SET_DATA (hardware-atomic; clears any prior d_iic PINLow latch)
+            _gpioMM.setNumber(NumberFormat.Int32LE, this._bufBase + GPIO_SET_OFF, this._bufMask);
             const bd = _gpioMM.getNumber(NumberFormat.Int32LE, this._bufBase + GPIO_DIR_OFF);
             if ((bd & this._bufMask) !== 0) {
-                _gpioMM.setNumber(NumberFormat.Int32LE, this._bufBase + GPIO_SET_OFF, this._bufMask);
                 _gpioMM.setNumber(NumberFormat.Int32LE, this._bufBase + GPIO_DIR_OFF, bd & ~this._bufMask);
             }
             // Pre-clear output latches for this port's SCL/SDA so dir=0 always drives open-drain LOW
@@ -294,9 +323,9 @@ namespace sensors {
 
         private busyDelay() {
             if (_backendMode === BACKEND_MEM && _gpioMM) {
-                // Hardware-paced ~5-10 us settle window for 82 kOhm pull-up RC rise (~3 us)
+                // Hardware-paced ~6-10 us settle window for 82 kOhm pull-up RC rise (~3-5 us)
                 let acc = 0;
-                for (let i = 0; i < 40; i++) {
+                for (let i = 0; i < 50; i++) {
                     acc ^= _gpioMM.getNumber(NumberFormat.Int32LE, GPIO01_IN);
                 }
                 this._spinAcc = acc;
@@ -654,6 +683,9 @@ namespace sensors {
          */
         private initHardware() {
             this.configureHardware(this._wireAddress);
+            // Re-suppress d_iic.c after configureHardware()'s 25ms pause in case lms2012 just noticed plug-in
+            ensureBusBackend(this._port, true, true);
+            this.ensureBufDisabled();
 
             // Verify communication with a test read
             if (this.probeWireAddress(this._wireAddress)) {
@@ -670,14 +702,15 @@ namespace sensors {
         private ensureInit() {
             if (this._initialized) return;
 
+            ensureBusBackend(this._port, true, false);
             const now = control.millis();
-            if (this._initAttemptTime !== 0 && (now - this._initAttemptTime) < 1500) {
+            if (this._initAttemptTime !== 0 && (now - this._initAttemptTime) < 300) {
                 return;
             }
             this._initAttemptTime = now;
 
             control.dmesg(`Octoliner ensureInit on port ${this.port()}`);
-            this.quickConnect(false);
+            this.quickConnect(true);
         }
 
         /**
@@ -806,7 +839,7 @@ namespace sensors {
          * Raw TST_PIN open-drain I2C probe. Pass cmd1 < 0 for 0-argument commands.
          * Returns "b0,b1,b2,b3" on ACK, or diagnostic code ("BUS_LOW", "SCL_LOW", "NACK_W", "NACK_R", "NO_TST").
          */
-        public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = false): string {
+        public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = true): string {
             this.wakeDriver(forceWake);
             this._lastStatus = 0;
             const writeBuf = cmd1 < 0 ? [cmd0] : [cmd0, cmd1];
