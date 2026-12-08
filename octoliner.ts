@@ -30,11 +30,14 @@ enum OctolinerEvent {
     Intersection = 2
 }
 
-//% color="#008080" weight=65 icon="\uf06e" block="Octoliner"
+//% block="Octoliner"
+//% color="#008080"
+//% weight=65
+//% icon="\uf06e" 
 //% groups='["Line", "Channels", "Configuration"]'
 namespace sensors {
 
-    const OCTOLINER_I2C_ADDR = 42;      // Factory 7-bit I2C address (0x2A)
+    const OCTOLINER_I2C_ADDR = 42; // Factory 7-bit I2C address (0x2A)
     const OCTOLINER_EV3_SAFE_ADDR = 82; // EV3-safe 7-bit I2C address (0x52, outside EV3 d_iic.c 0x01..0x50 autodetect!)
     const PIN_MAP = [4, 5, 6, 8, 7, 3, 2, 1]; // ADC pin mapping for channels 0..7 on STM32 MCU
 
@@ -69,8 +72,8 @@ namespace sensors {
     const TST_PIN_WRITE = 0xc00b7404;
     const IIC_SET_CONN = 0xc00c6902;
 
-    const PIN_CHAR_LOW = 48;   // '0'
-    const PIN_CHAR_HIGH = 49;  // '1'
+    const PIN_CHAR_LOW = 48; // '0'
+    const PIN_CHAR_HIGH = 49; // '1'
     const PIN_CHAR_FLOAT = 120; // 'x'
 
     let _tstInitTried = false;
@@ -211,11 +214,11 @@ namespace sensors {
             this._wrBuf = control.createBuffer(11);
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 1, 5);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 2, PIN_CHAR_LOW);   // Pin 1: 0 (no 9V)
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 2, PIN_CHAR_LOW); // Pin 1: 0 (no 9V)
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 3, PIN_CHAR_FLOAT); // Pin 2: float
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, PIN_CHAR_FLOAT); // Pin 5: SCL
             this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, PIN_CHAR_FLOAT); // Pin 6: SDA
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 6, PIN_CHAR_HIGH);  // Buf disable: HIGH (off)
+            this._wrBuf.setNumber(NumberFormat.UInt8LE, 6, PIN_CHAR_HIGH); // Buf disable: HIGH (off)
             this._rdBuf = control.createBuffer(11);
             this._rdBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
             this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6); // Lng-- reads 5 pins into [2..6]
@@ -828,8 +831,11 @@ namespace sensors {
         //% block="set %this sensitivity to %value"
         //% block.loc.ru="установить чувствительность %this на %value"
         //% value.min=0 value.max=255 value.defl=208
-        //% group="Configuration" weight=20
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Configuration"
+        //% weight=20
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public setSensitivity(value: number) {
             this.ensureInit();
             this._sensitivity = Math.max(0, Math.min(255, value));
@@ -848,8 +854,11 @@ namespace sensors {
         //% block="set %this brightness to %value"
         //% block.loc.ru="установить яркость %this на %value"
         //% value.min=0 value.max=255 value.defl=255
-        //% group="Configuration" weight=15
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Configuration"
+        //% weight=15
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public setBrightness(value: number) {
             this.ensureInit();
             const b = Math.max(0, Math.min(255, value));
@@ -865,8 +874,11 @@ namespace sensors {
         //% block="set %this I2C address to %address"
         //% block.loc.ru="установить I2C адрес %this на %address"
         //% address.min=1 address.max=127 address.defl=42
-        //% group="Configuration" weight=10
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Configuration"
+        //% weight=10
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public setAddress(address: number) {
             this._address = address & 0x7F;
             this._wireAddress = this._address;
@@ -931,8 +943,11 @@ namespace sensors {
         //% blockId=octoliner_scan_address
         //% block="%this scan I2C address"
         //% block.loc.ru="сканировать I2C адрес на %this"
-        //% group="Configuration" weight=5
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Configuration"
+        //% weight=5
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public scanAddress(): number {
             control.dmesg(`Octoliner scanning I2C addresses on port ${this.port()}`);
 
@@ -1033,8 +1048,11 @@ namespace sensors {
         //% blockId=octoliner_read_channel
         //% block="%this channel %channel value"
         //% block.loc.ru="значение канала %channel на %this"
-        //% group="Channels" weight=50
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Channels"
+        //% weight=50
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public readChannel(channel: OctolinerChannel): number {
             this.ensureInit();
             this._digitalInputReady = false;
@@ -1179,8 +1197,11 @@ namespace sensors {
         //% blockId=octoliner_fast_bitmask
         //% block="%this fast binary pattern"
         //% block.loc.ru="быстрая битовая маска %this"
-        //% group="Line" weight=55
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Line"
+        //% weight=55
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public fastBitmask(): number {
             const mask = this.readFastBitmaskRaw();
             return mask < 0 ? 0 : mask;
@@ -1194,8 +1215,11 @@ namespace sensors {
         //% blockId=octoliner_fast_line_position
         //% block="%this fast line position"
         //% block.loc.ru="быстрое положение линии на %this"
-        //% group="Line" weight=95
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Line"
+        //% weight=95
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public fastLinePosition(): number {
             const mask = this.readFastBitmaskRaw();
             return this.positionFromMask(mask);
@@ -1208,8 +1232,11 @@ namespace sensors {
         //% blockId=octoliner_read_bitmask
         //% block="%this binary pattern"
         //% block.loc.ru="битовая маска датчиков %this"
-        //% group="Line" weight=60
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Line"
+        //% weight=60
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public readBitmask(): number {
             const vals = this.readAllChannels();
             let minVal = 4095;
@@ -1248,8 +1275,11 @@ namespace sensors {
         //% blockId=octoliner_line_position
         //% block="%this line position"
         //% block.loc.ru="положение линии на %this"
-        //% group="Line" weight=100
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Line"
+        //% weight=100
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public linePosition(): number {
             const mask = this.readBitmask();
             return this.positionFromMask(mask);
@@ -1261,8 +1291,11 @@ namespace sensors {
         //% blockId=octoliner_is_on_line
         //% block="%this sees line"
         //% block.loc.ru="%this видит линию"
-        //% group="Line" weight=80
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Line"
+        //% weight=80
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public isOnLine(): boolean {
             return this.readBitmask() !== 0;
         }
@@ -1273,8 +1306,11 @@ namespace sensors {
         //% blockId=octoliner_is_intersection
         //% block="%this sees intersection"
         //% block.loc.ru="%this видит перекресток"
-        //% group="Line" weight=70
-        //% this.fieldEditor="images" this.fieldOptions.columns="4" this.fieldOptions.width="300"
+        //% group="Line"
+        //% weight=70
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
         public isIntersection(): boolean {
             return this.readBitmask() === 0xFF;
         }
