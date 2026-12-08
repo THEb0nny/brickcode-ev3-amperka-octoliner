@@ -1,4 +1,4 @@
-// === OCTOLINER v0.2.12 SAFE KERNEL TST_PIN + ALL-PORTS TEST (PORTS 1..4) ===
+// === OCTOLINER v0.2.13 SAFE KERNEL TST_PIN + ALL-PORTS TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using per-port /dev/lms_tst_pin (WITHOUT TST_PIN_ON or /dev/mem) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
 
@@ -16,7 +16,7 @@ function isValidUidStr(uid: string): boolean {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.12 TST", 1);
+    brick.showString("OCTOLINER v0.2.13 TST", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 
@@ -66,8 +66,11 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
 const tstInfo = ports[0].tstStatus();
 drawScanHeader(tstInfo);
 
+let firstScanPass = true;
+
 while (true) {
     let anyStuck = false;
+    let stuckCode = "";
     let foundAndReturned = false;
 
     for (let i = 0; i < ports.length; i++) {
@@ -81,17 +84,20 @@ while (true) {
         }
 
         const pins = s.busPins();
-        if (conn === 126 && pins === "1,0") {
-            brick.showString(`P${portNum}[1,0] ---          `, 4 + i);
+        if (!firstScanPass && conn === 126 && pins === "1,0") {
+            brick.showString(`P${portNum}[1,0] ${conn}:---     `, 4 + i);
             continue;
         }
 
         const slotStr = s.rawProbe(42, 0x11, -1);
         const afterPins = s.busPins();
-        brick.showString(`P${portNum}[${afterPins}] ${slotStr}          `, 4 + i);
+        brick.showString(`P${portNum}[${afterPins}] ${conn}:${slotStr} `, 4 + i);
 
         if (slotStr === "SCL_LOW" || slotStr === "BUS_LOW" || slotStr === "NACK_W") {
-            anyStuck = true;
+            if (!(conn === 126 && afterPins === "1,0")) {
+                anyStuck = true;
+                stuckCode = `${portNum}:${slotStr}`;
+            }
         }
 
         let matched = (slotStr === "115,108,111,116");
@@ -108,15 +114,18 @@ while (true) {
             if (addr > 0) {
                 runLive(s, portNum, addr, slotStr, uidStr);
                 drawScanHeader(tstInfo);
+                firstScanPass = true;
                 foundAndReturned = true;
                 break;
             }
         }
     }
 
+    firstScanPass = false;
+
     if (!foundAndReturned) {
         if (anyStuck) {
-            brick.showString("Replug sensor if stuck", 10);
+            brick.showString(`Stuck P${stuckCode}->Replug`, 10);
         } else {
             brick.showString("Plug in Port 1..4...  ", 10);
         }
