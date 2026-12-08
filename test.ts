@@ -1,7 +1,7 @@
-// === OCTOLINER v0.2.5 MINIMAL SPLIT WRITE/READ TEST (PORT 4 & PORT 1 ONLY) ===
-// Variant 1: Separates write+STOP and subsequent read-only transfer with a 10ms pause.
-// Strictly verifies STM32 response ("slot" or consistent non-zero UID) so an empty port
-// (SDA pulled LOW -> 0,0,0,0) cannot trigger a false positive. Checks Port 4 and Port 1 only.
+// === OCTOLINER v0.2.6 OPEN-DRAIN TST_PIN I2C TEST (PORT 4 & PORT 1 ONLY) ===
+// Uses /dev/lms_tst_pin direct open-drain I2C bit-banging with real clock stretching & real STOP,
+// disabling EV3 d_analog DCM & d_iic 8-byte autodetect (which freezes STM32 I2C1 in TXIS).
+// Checks Port 4 and Port 1 only.
 
 const p4 = sensors.octoliner4;
 const p1 = sensors.octoliner1;
@@ -17,38 +17,42 @@ function runLive(sensor: sensors.OctolinerSensor, portLabel: string, addr: numbe
         brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 6);
         brick.showString(`Pos:${sensor.linePosition()}          `, 8);
         brick.showString(`${sensor.debugInfo()}        `, 10);
-        pause(150);
+        pause(120);
     }
 }
 
-brick.showString("OCTOLINER v0.2.5", 1);
-brick.showString("Wait 5.5s EV3 I2C...", 2);
+brick.showString("OCTOLINER v0.2.6 TST", 1);
+brick.showString(`${p4.tstStatus()}          `, 2);
 
-let cycle = 0;
 while (true) {
-    const forceWake = (cycle % 4) === 0;
-    cycle++;
-
-    // Probe Port 4 (split write -> 10ms -> read)
-    const s4 = p4.rawProbe(42, 0x11, -1, forceWake);
-    const u4 = p4.rawProbe(42, 0x00, -1, false);
-    brick.showString(`P4 S:${s4}        `, 3);
-    brick.showString(`P4 U:${u4}        `, 4);
-    const a4 = p4.quickConnect(false);
-    if (a4 > 0) {
-        runLive(p4, "PORT 4", a4, s4, u4);
+    const pins4 = p4.busPins();
+    const s4 = p4.rawProbe(42, 0x11, -1);
+    const u4 = p4.rawProbe(42, 0x00, -1);
+    brick.showString(`P4[${pins4}] S:${s4}        `, 4);
+    brick.showString(`U4:${u4}               `, 5);
+    if (s4 === "115,108,111,116" || (u4 !== "BUS_LOW" && u4 !== "SCL_LOW" && u4 !== "NACK_W" && u4 !== "NACK_R" && u4 !== "NO_TST" && u4 !== "ERR")) {
+        const a4 = p4.quickConnect(false);
+        if (a4 > 0) {
+            runLive(p4, "PORT 4", a4, s4, u4);
+        }
     }
 
-    // Probe Port 1 (split write -> 10ms -> read)
-    const s1 = p1.rawProbe(42, 0x11, -1, forceWake);
-    const u1 = p1.rawProbe(42, 0x00, -1, false);
-    brick.showString(`P1 S:${s1}        `, 6);
-    brick.showString(`P1 U:${u1}        `, 7);
-    const a1 = p1.quickConnect(false);
-    if (a1 > 0) {
-        runLive(p1, "PORT 1", a1, s1, u1);
+    const pins1 = p1.busPins();
+    const s1 = p1.rawProbe(42, 0x11, -1);
+    const u1 = p1.rawProbe(42, 0x00, -1);
+    brick.showString(`P1[${pins1}] S:${s1}        `, 7);
+    brick.showString(`U1:${u1}               `, 8);
+    if (s1 === "115,108,111,116" || (u1 !== "BUS_LOW" && u1 !== "SCL_LOW" && u1 !== "NACK_W" && u1 !== "NACK_R" && u1 !== "NO_TST" && u1 !== "ERR")) {
+        const a1 = p1.quickConnect(false);
+        if (a1 > 0) {
+            runLive(p1, "PORT 1", a1, s1, u1);
+        }
     }
 
-    brick.showString("Waiting P4 or P1...   ", 9);
-    pause(500);
+    if (s4 === "SCL_LOW" || s4 === "NACK_W" || s1 === "SCL_LOW" || s1 === "NACK_W") {
+        brick.showString("Replug sensor cable!  ", 10);
+    } else {
+        brick.showString("Plug P4 or P1...      ", 10);
+    }
+    pause(300);
 }
