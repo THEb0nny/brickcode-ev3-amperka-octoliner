@@ -17,16 +17,17 @@ function isValidUidStr(uid: string): boolean {
 
 function formatMaskBar(mask: number): string {
     if (mask < 0) return "--------";
+    // Display physically LEFT -> RIGHT: channel 7 (bit 0) on left .. channel 0 (bit 7) on right
     let s = "";
-    for (let i = 0; i < 8; i++) {
-        s += ((mask & (1 << (7 - i))) !== 0) ? "#" : ".";
+    for (let b = 0; b < 8; b++) {
+        s += ((mask & (1 << b)) !== 0) ? "#" : ".";
     }
     return s;
 }
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.16 FAST", 1);
+    brick.showString("OCTOLINER v0.2.17 FAST", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 

@@ -1,22 +1,22 @@
 /**
- * Channel indices for Octoliner line sensor (0 is far left, 7 is far right)
+ * Channel indices for Octoliner line sensor (0 is far right, 7 is far left when sensors face down)
  */
 enum OctolinerChannel {
-    //% block="0 (far left)"
+    //% block="0 (far right)"
     Channel0 = 0,
     //% block="1"
     Channel1 = 1,
     //% block="2"
     Channel2 = 2,
-    //% block="3 (center left)"
+    //% block="3 (center right)"
     Channel3 = 3,
-    //% block="4 (center right)"
+    //% block="4 (center left)"
     Channel4 = 4,
     //% block="5"
     Channel5 = 5,
     //% block="6"
     Channel6 = 6,
-    //% block="7 (far right)"
+    //% block="7 (far left)"
     Channel7 = 7
 }
 
@@ -1125,10 +1125,12 @@ namespace sensors {
             let weightedSum = 0;
             let count = 0;
 
-            // Channel weights centered around midpoint: from -3.5 (channel 0) to +3.5 (channel 7)
+            // On the Amperka Octoliner board (sensors facing down), channels 0..7 are ordered RIGHT-to-LEFT:
+            // channel 7 (bit 0) = far left (-3.5 -> -100), channel 0 (bit 7) = far right (+3.5 -> +100).
+            // Matches official Amperka Octoliner::mapPatternToLine (-1.0 left .. +1.0 right).
             for (let i = 0; i < 8; i++) {
                 if ((mask & (1 << (7 - i))) !== 0) {
-                    weightedSum += (i - 3.5);
+                    weightedSum += (3.5 - i);
                     count++;
                 }
             }
@@ -1191,7 +1193,7 @@ namespace sensors {
 
         /**
          * Fast (~5-7 ms) 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
-         * Bit 7 corresponds to channel 0 (far left), bit 0 corresponds to channel 7 (far right).
+         * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
          * Adjust the switching threshold with setSensitivity().
          */
         //% blockId=octoliner_fast_bitmask
@@ -1227,7 +1229,7 @@ namespace sensors {
 
         /**
          * Returns an 8-bit binary pattern representing the line state (1 = black/line, 0 = white/background).
-         * Bit 7 corresponds to channel 0 (far left), bit 0 corresponds to channel 7 (far right).
+         * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
          */
         //% blockId=octoliner_read_bitmask
         //% block="%this binary pattern"
