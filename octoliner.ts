@@ -1288,6 +1288,87 @@ namespace sensors {
         }
 
         /**
+         * Returns smooth analog line position from -100 (far left) to +100 (far right)
+         * computed as a continuous weighted center of gravity directly from all 8 12-bit ADC channels (0..4095).
+         * Slower (~51 ms) than fastLinePosition() (~6 ms), but provides fine 1-unit resolution between sensors.
+         * If line is completely lost, returns the last known side (-100 or +100).
+         */
+        //% blockId=octoliner_analog_line_position
+        //% block="%this smooth line position"
+        //% block.loc.ru="плавное положение линии на %this"
+        //% group="Line"
+        //% weight=90
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns="4"
+        //% this.fieldOptions.width="300"
+        public analogLinePosition(): number {
+            const vals = this.readAllChannels();
+            let minVal = 4095;
+            let maxVal = 0;
+            let sumVal = 0;
+            let validCount = 0;
+
+            for (let i = 0; i < 8; i++) {
+                if (vals[i] >= 0) {
+                    validCount++;
+                    sumVal += vals[i];
+                    if (vals[i] < minVal) minVal = vals[i];
+                    if (vals[i] > maxVal) maxVal = vals[i];
+                }
+            }
+
+            if (validCount === 0) {
+                this._lastMask = -1;
+                return this._lastPosition >= 0 ? 100 : -100;
+            }
+
+            const spread = maxVal - minVal;
+            // Require real black/white contrast so surface noise on uniform white/black does not jitter Pos
+            if (spread < 200) {
+                const avg = sumVal / validCount;
+                if (avg >= 2048) {
+                    // All sensors see dark (intersection)
+                    this._lastMask = 0xFF;
+                    this._lastPosition = 0;
+                    return 0;
+                }
+                // All sensors see bright white (line lost)
+                this._lastMask = 0;
+                return this._lastPosition >= 0 ? 100 : -100;
+            }
+
+            // Update binary mask cache (bit 7 = ch 0 far right .. bit 0 = ch 7 far left)
+            const threshold = minVal + (spread >> 1);
+            let mask = 0;
+            for (let i = 0; i < 8; i++) {
+                mask = (mask << 1) | (vals[i] > threshold ? 1 : 0);
+            }
+            this._lastMask = mask;
+
+            // Subtract 12.5% deadband above minVal so uneven white background adds zero pull
+            const floor = minVal + (spread >> 3);
+            let weightedSum = 0;
+            let totalWeight = 0;
+            // Channel 7 = far left (-3.5 -> -100), channel 0 = far right (+3.5 -> +100)
+            for (let i = 0; i < 8; i++) {
+                if (vals[i] > floor) {
+                    const w = vals[i] - floor;
+                    weightedSum += w * (3.5 - i);
+                    totalWeight += w;
+                }
+            }
+
+            if (totalWeight <= 0) {
+                return this._lastPosition >= 0 ? 100 : -100;
+            }
+
+            const rawPos = Math.round((weightedSum / (totalWeight * 3.5)) * 100);
+            const pos = Math.max(-100, Math.min(100, rawPos));
+            this._lastPosition = pos;
+            return pos;
+        }
+
+        /**
          * Checks whether the sensor detects a line.
          */
         //% blockId=octoliner_is_on_line

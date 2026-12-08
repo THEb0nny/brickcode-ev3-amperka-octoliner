@@ -1,7 +1,7 @@
-// === OCTOLINER v0.2.17 FAST ~6ms DIGITAL MODE + ANALOG MODE TEST (PORTS 1..4) ===
+// === OCTOLINER v0.2.18 FAST / SMOOTH ANALOG / BINARY ANALOG TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using per-port /dev/lms_tst_pin (WITHOUT TST_PIN_ON or /dev/mem) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
-// Live controls: ENTER toggles FAST (~5-7 ms, 1x I2C) / ANALOG (~48 ms, 8x ADC), UP/DOWN adjusts sensitivity.
+// Live controls: ENTER cycles FAST (~6ms) -> SMTH (~51ms smooth CoG) -> ANLG (~51ms), UP/DOWN adjusts sensitivity.
 
 const ports: sensors.OctolinerSensor[] = [
     sensors.octoliner1,
@@ -27,12 +27,12 @@ function formatMaskBar(mask: number): string {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.17 FAST", 1);
+    brick.showString("OCTOLINER v0.2.18 FAST", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 
 function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number, slotStr: string, uidStr: string) {
-    let fastMode = true;
+    let modeIdx = 0; // 0=FAST (~6ms), 1=SMTH (~51ms smooth analog), 2=ANLG (~51ms binary analog)
     let sens = sensor.sensitivity();
     let enterWasDown = false;
     let upWasDown = false;
@@ -56,7 +56,14 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
 
     while (true) {
         const t0 = control.millis();
-        const pos = fastMode ? sensor.fastLinePosition() : sensor.linePosition();
+        let pos = 0;
+        if (modeIdx === 0) {
+            pos = sensor.fastLinePosition();
+        } else if (modeIdx === 1) {
+            pos = sensor.analogLinePosition();
+        } else {
+            pos = sensor.linePosition();
+        }
         const dt = control.millis() - t0;
 
         dtSum += dt;
@@ -88,10 +95,10 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
 
         if (now - lastDraw >= 120) {
             lastDraw = now;
-            const modeTag = fastMode ? "FAST" : "ANLG";
+            const modeTag = modeIdx === 0 ? "FAST" : (modeIdx === 1 ? "SMTH" : "ANLG");
             brick.showString(`OK! P${portNum} A=${addr} ${modeTag}   `, 1);
 
-            if (fastMode) {
+            if (modeIdx === 0) {
                 brick.showString(`LINE:[${formatMaskBar(mask)}] S:${sens}  `, 5);
                 brick.showString(`Mask:${mask} (1=blk 0=wht) `, 6);
             } else {
@@ -113,7 +120,7 @@ function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number,
 
             const enterDown = brick.buttonEnter.isPressed();
             if (enterDown && !enterWasDown) {
-                fastMode = !fastMode;
+                modeIdx = (modeIdx + 1) % 3;
                 hzWindowStart = control.millis();
                 hzFrames = 0;
                 dtSum = 0;
