@@ -1,5 +1,5 @@
 {
-    "name": "brickcode-ev3-amperka-octoliner",
+    "name": "amperka-octoliner",
     "version": "0.2.22",
     "description": "Amperka Octoliner 8-channel line follower sensor - beta",
     "dependencies": {
