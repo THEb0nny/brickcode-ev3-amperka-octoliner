@@ -2,19 +2,20 @@
     "name": "amperka-octoliner",
     "version": "0.2.23",
     "description": "Amperka Octoliner 8-channel line follower sensor - beta",
+    "public": true,
     "dependencies": {
         "ev3": "*"
     },
     "files": [
         "octoliner.ts",
         "README.md",
-        "_locales/ru/brickcode-ev3-amperka-octoliner-strings.json",
-        "_locales/ru/brickcode-ev3-amperka-octoliner-jsdoc-strings.json"
+        "_locales/ru/README.md",
+        "_locales/ru/amperka-octoliner-strings.json",
+        "_locales/ru/amperka-octoliner-jsdoc-strings.json"
     ],
     "testFiles": [
         "test.ts"
     ],
-    "public": true,
     "targetVersions": {
         "target": "1.8.0",
         "targetId": "ev3"

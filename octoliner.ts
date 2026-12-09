@@ -40,11 +40,6 @@ enum OctolinerMode {
     Analog = 1
 }
 
-//% block="Octoliner"
-//% color="#008080"
-//% weight=65
-//% icon="\uf06e" 
-//% groups='["Line", "Channels", "Configuration"]'
 namespace sensors {
 
     const OCTOLINER_I2C_ADDR = 42; // Factory 7-bit I2C address (0x2A)
@@ -833,16 +828,19 @@ namespace sensors {
         /**
          * Sets sensor sensitivity (0 to 255). Default is 208.
          * Higher values increase sensor response to reflected IR light.
-         * @param value sensitivity level from 0 to 255
+         * @param value sensitivity level from 0 to 255, eg: 208
          */
         //% blockId=octoliner_set_sensitivity
-        //% block="set %this sensitivity to %value"
-        //% value.min=0 value.max=255 value.defl=208
-        //% group="Configuration"
+        //% block="set $this sensitivity to $value"
         //% weight=20
+        //% subcategory="Amperka"
+        //% group="Configuration"
+        //% value.defl=208
+        //% value.min=0 value.max=255
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/set-sensitivity
         public setSensitivity(value: number) {
             this.ensureInit();
             this._sensitivity = Math.max(0, Math.min(255, value));
@@ -855,17 +853,19 @@ namespace sensors {
         /**
          * Turns the IR illumination LEDs on or off (Pin 9, works identically on Octoliner v1 and v2).
          * Turning IR light off saves ~60-80 mA when the sensor is idle.
-         * @param on true to turn IR light ON, false to turn OFF
+         * @param on true to turn IR light ON, false to turn OFF, eg: true
          */
         //% blockId=octoliner_set_ir_light
-        //% block="set %this IR light %on"
-        //% on.shadow="toggleOnOff"
-        //% on.defl=true
-        //% group="Configuration"
+        //% block="set $this IR light $on"
         //% weight=15
+        //% subcategory="Amperka"
+        //% group="Configuration"
+        //% on.shadow=toggleOnOff
+        //% on.defl=true
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/set-ir-light
         public setIRLight(on: boolean) {
             this.ensureInit();
             this.sendWriteCmd(this._wireAddress, [on ? CMD_DIGITAL_WRITE_HIGH : CMD_DIGITAL_WRITE_LOW, 0x02, 0x00]);
@@ -873,16 +873,19 @@ namespace sensors {
 
         /**
          * Sets custom 7-bit I2C address for the sensor (default is 42).
-         * @param address 7-bit I2C address (1 to 127)
+         * @param address 7-bit I2C address (1 to 127), eg: 42
          */
         //% blockId=octoliner_set_address
-        //% block="set %this I2C address to %address"
-        //% address.min=1 address.max=127 address.defl=42
-        //% group="Configuration"
+        //% block="set $this I2C address to $address"
         //% weight=10
+        //% subcategory="Amperka"
+        //% group="Configuration"
+        //% address.defl=42
+        //% address.min=1 address.max=127
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/set-address
         public setAddress(address: number) {
             this._address = address & 0x7F;
             this._wireAddress = this._address;
@@ -945,12 +948,14 @@ namespace sensors {
          * Scans I2C addresses 1..127 on this port and returns the first responding address, or -1 if none found.
          */
         //% blockId=octoliner_scan_address
-        //% block="%this scan I2C address"
-        //% group="Configuration"
+        //% block="$this scan I2C address"
         //% weight=5
+        //% subcategory="Amperka"
+        //% group="Configuration"
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/scan-address
         public scanAddress(): number {
             control.dmesg(`Octoliner scanning I2C addresses on port ${this.port()}`);
 
@@ -1046,15 +1051,17 @@ namespace sensors {
         /**
          * Reads the raw analog value from a single channel (0 to 4095).
          * Darker surfaces reflect less IR light and produce higher values.
-         * @param channel channel index from 0 to 7
+         * @param channel channel index from 0 to 7, eg: OctolinerChannel.Channel0
          */
         //% blockId=octoliner_read_channel
-        //% block="%this channel %channel value"
-        //% group="Channels"
+        //% block="$this channel $channel value"
         //% weight=50
+        //% subcategory="Amperka"
+        //% group="Channels"
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/read-channel
         public readChannel(channel: OctolinerChannel): number {
             this.ensureInit();
             this._digitalInputReady = false;
@@ -1199,12 +1206,14 @@ namespace sensors {
          * Adjust the switching threshold with setSensitivity().
          */
         //% blockId=octoliner_fast_bitmask
-        //% block="%this fast binary pattern"
-        //% group="Line"
+        //% block="$this fast binary pattern"
         //% weight=55
+        //% subcategory="Amperka"
+        //% group="Line"
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/fast-bitmask
         public fastBitmask(): number {
             const mask = this.readFastBitmaskRaw();
             return mask < 0 ? 0 : mask;
@@ -1215,12 +1224,14 @@ namespace sensors {
          * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
          */
         //% blockId=octoliner_read_bitmask
-        //% block="%this binary pattern"
-        //% group="Line"
+        //% block="$this binary pattern"
         //% weight=60
+        //% subcategory="Amperka"
+        //% group="Line"
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/read-bitmask
         public readBitmask(): number {
             const vals = this.readAllChannels();
             let minVal = 4095;
@@ -1324,16 +1335,18 @@ namespace sensors {
         /**
          * Returns line position relative to sensor center, from -100 (far left) to +100 (far right).
          * 0 means line is directly centered. If line is completely lost, returns the last known side (-100 or +100).
-         * @param mode reading mode: Fast (~6 ms, single digital read) or Analog (~45 ms, smooth weighted 12-bit CoG)
+         * @param mode reading mode: Fast (~6 ms, single digital read) or Analog (~45 ms, smooth weighted 12-bit CoG), eg: OctolinerMode.Fast
          */
         //% blockId=octoliner_line_position
-        //% block="%this line position %mode"
-        //% mode.defl=OctolinerMode.Fast
-        //% group="Line"
+        //% block="$this line position $mode"
         //% weight=100
+        //% subcategory="Amperka"
+        //% group="Line"
+        //% mode.defl=OctolinerMode.Fast
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/line-position
         public linePosition(mode: OctolinerMode = OctolinerMode.Fast): number {
             if (mode === OctolinerMode.Analog) {
                 return this.readSmoothAnalogPosition();
@@ -1346,12 +1359,14 @@ namespace sensors {
          * Checks whether the sensor detects a line.
          */
         //% blockId=octoliner_is_on_line
-        //% block="%this sees line"
-        //% group="Line"
+        //% block="$this sees line"
         //% weight=80
+        //% subcategory="Amperka"
+        //% group="Line"
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/is-on-line
         public isOnLine(): boolean {
             return this.readBitmask() !== 0;
         }
@@ -1360,12 +1375,14 @@ namespace sensors {
          * Checks whether the sensor detects an intersection (all 8 channels detect line).
          */
         //% blockId=octoliner_is_intersection
-        //% block="%this sees intersection"
-        //% group="Line"
+        //% block="$this sees intersection"
         //% weight=70
+        //% subcategory="Amperka"
+        //% group="Line"
         //% this.fieldEditor="images"
-        //% this.fieldOptions.columns="4"
-        //% this.fieldOptions.width="300"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/is-intersection
         public isIntersection(): boolean {
             return this.readBitmask() === 0xFF;
         }

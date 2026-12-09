@@ -1,126 +1,165 @@
-# Amperka Octoliner Extension for BrickCode / MakeCode EV3
+# Amperka Octoliner Extension for BrickCode (MakeCode) EV3
 
-Расширение для **BrickCode / MakeCode for LEGO® MINDSTORMS® EV3**, добавляющее поддержку 8-канального ИК-датчика линии **Амперка «Октолайнер» (Octoliner v1 и v2 / AMP-B133)** на любом из входных портов EV3 (**1, 2, 3 или 4**).
+An extension for **BrickCode (MakeCode) for LEGO® MINDSTORMS® EV3** adding support for the **Amperka Octoliner (v1 and v2 / AMP-B133)** 8-channel IR line-following sensor on any EV3 input port (**1, 2, 3, or 4**).
 
-## Возможности
+## Features
 
-- **Два режима чтения позиции линии** в одном блоке `linePosition(mode)`:
-  - **`OctolinerMode.Fast` («быстрый», по умолчанию)** — **`~6 мс` (~155 Гц)**: считывает все 8 сенсоров одной аппаратной I²C-транзакцией (`CMD_DIGITAL_READ`), 15 ступеней от `-100` до `+100`. Идеален для быстрой езды по линии с ПИД-регулятором.
-  - **`OctolinerMode.Analog` («аналоговый»)** — **`~45 мс` (~22 Гц)**: считывает все 8 12-битных каналов АЦП (`0..4095`) и вычисляет плавный взвешенный центр тяжести с шагом `1` и автоматической адаптацией к освещению и контрасту.
-- **Полная совместимость с остальными датчиками и моторами EV3:** работает через безопасный попортовый `/dev/lms_tst_pin` (без включения глобального `TestMode`), поэтому одновременно подключённые датчики NXT (включая датчики освещённости NXT), датчики EV3, энкодеры моторов и контроль питания работают штатно.
-- **Поддержка Octoliner v1 и v2 (`AMP-B133`):** обе ревизии используют одинаковый микроконтроллер `STM32F030F4P6`, прошивку `i2cio-firmware`, распиновку сенсоров и I²C-протокол, поэтому поддерживаются одним расширением.
-- **Автоматическая защита от зависания I²C на EV3:** при первом подключении расширение один раз автоматически переводит датчик с заводского I²C-адреса `42` (`0x2A`) на безопасный для EV3 адрес **`82` (`0x52`)** и сохраняет его во flash-память STM32. После этого датчик стабильно запускается без переподключения кабеля после перезагрузки EV3, выхода в меню и `PortView`.
+- **Two line-position reading modes** in a single `linePosition(mode)` block:
+  - **`OctolinerMode.Fast` (default)** — **`~6 ms` (~155 Hz)**: reads all 8 sensors in a single hardware I²C transaction (`CMD_DIGITAL_READ`), 15 discrete steps from `-100` to `+100`. Ideal for high-speed PID line following.
+  - **`OctolinerMode.Analog`** — **`~45 ms` (~22 Hz)**: reads all 8 12-bit ADC channels (`0..4095`) and computes a continuous weighted center of gravity with 1-unit resolution and automatic contrast/lighting adaptation.
+- **Full compatibility with other EV3/NXT sensors and motors:** communicates via per-port `/dev/lms_tst_pin` without enabling global `TestMode`, so connected NXT sensors (including NXT Light Sensors), EV3 sensors, motor encoders, and battery monitoring continue working normally.
+- **Supports both Octoliner v1 and v2 (`AMP-B133`):** both revisions share the same `STM32F030F4P6` MCU, `i2cio-firmware`, sensor pin mapping, and I²C protocol.
+- **Automatic protection against EV3 I²C lockups:** on first connection, the extension automatically migrates the sensor once from factory 7-bit I²C address `42` (`0x2A`) to EV3-safe address **`82` (`0x52`)** and saves it to STM32 flash. After migration, the sensor starts reliably across EV3 reboots, menu exits, and `PortView` without replugging.
 
 ---
 
-## Подключение датчика к EV3
+## Wiring to EV3
 
-Датчик подключается к любому из входных портов EV3 (**1, 2, 3 или 4**) по шине I²C (разъём **X2** на плате Octoliner):
+Connect the sensor to any EV3 input port (**1, 2, 3, or 4**) over I²C (connector **X2** on the Octoliner board):
 
-| Контакт кабеля EV3 | Цвет жилы | Назначение | Контакт на разъёме X2 Октолайнера |
+| EV3 Cable Pin | Wire Color | Function | Octoliner X2 Pin |
 | :--- | :--- | :--- | :--- |
-| **Пин 1** | Белый | AN (Аналоговый) | *Не подключается* |
-| **Пин 2** | Чёрный | Auto-ID | *Не подключается* |
-| **Пин 3** | Красный | GND (Земля) | **G (GND)** |
-| **Пин 4** | Зелёный | VCC (+4.3..+5 В) | **V (+5V)** |
-| **Пин 5** | Жёлтый | SCL (I²C Clock) | **C (SCL)** |
-| **Пин 6** | Синий | SDA (I²C Data) | **D (SDA)** |
+| **Pin 1** | White | AN (Analog) | *Not connected* |
+| **Pin 2** | Black | Auto-ID | *Not connected* |
+| **Pin 3** | Red | GND | **G (GND)** |
+| **Pin 4** | Green | VCC (+4.3..+5 V) | **V (+5V)** |
+| **Pin 5** | Yellow | SCL (I²C Clock) | **C (SCL)** |
+| **Pin 6** | Blue | SDA (I²C Data) | **D (SDA)** |
 
-### Важно про I²C-подтяжку (аппаратное согласование с EV3)
+### Important: I²C Pull-Up Matching for EV3
 
-На входных портах EV3 линии `Pin 5` и `Pin 6` проходят через защитные резисторы `4.7 кОм`, а штатные подтягивающие резисторы `R8` и `R9` (`4.7 кОм`) на плате Octoliner образуют с ними делитель напряжения, из-за чего EV3 не может опустить линию до логического нуля. Для стабильной работы с EV3 используйте один из двух вариантов:
+EV3 input ports have `4.7 kΩ` series protection resistors on `Pin 5` and `Pin 6`. Combined with the Octoliner's onboard `4.7 kΩ` pull-up resistors (`R8` and `R9` on v1), they form a voltage divider that prevents the EV3 from pulling SDA/SCL down to a valid logic LOW. Use one of the following hardware options:
 
-- **Вариант А (без дополнительных микросхем):** выпаяйте на плате Octoliner штатные резисторы подтяжки на линиях `SDA`/`SCL` (на плате v1 это **`R8` и `R9`, `4.7 кОм`**; на плате v2 сверьте их обозначения по разводке платы) и установите внешние подтягивающие резисторы **`47–82 кОм`** (рекомендуется `82 кОм`) к **`3.3 В`** (на v1 — контакт `1` пустых отверстий разъёма `X1`).
-- **Вариант Б (без пайки на плате Octoliner):** подключите шину I²C через двунаправленный I²C-буфер (например, **`TCA9517`**), оставив штатные резисторы на месте — универсально подходит для v1 и v2.
+- **Option A (no extra ICs):** remove the onboard I²C pull-up resistors on `SDA`/`SCL` (**`R8` and `R9`, `4.7 kΩ`** on v1; check the board layout on v2) and add external **`47–82 kΩ`** pull-up resistors (recommended `82 kΩ`) to **`3.3 V`** (on v1: Pin `1` of the unpopulated `X1` header).
+- **Option B (no soldering on the Octoliner board):** connect the I²C lines through a bidirectional I²C buffer (e.g. **`TCA9517`**), leaving the onboard pull-up resistors untouched — works for both v1 and v2.
 
-![Разметка платы Octoliner v1: X1 (3.3 В), резисторы R8/R9 и разъём X2](./docs/octoliner_board_annotated.png)
+![Octoliner v1 board layout: X1 (3.3 V), R8/R9 pull-ups, and X2 connector](./docs/octoliner_board_annotated.png)
 
-![Схема доработки Варианта А с внешними резисторами 47–82 кОм](./docs/octoliner_variant_a_wiring.png)
+![Option A wiring diagram with external 47-82 kOhm pull-up resistors](./docs/octoliner_variant_a_wiring.png)
 
 ---
 
-## Установка расширения
+## Installation
 
-1. Откройте [https://brickcode.org](https://brickcode.org) (или MakeCode for EV3).
-2. Создайте новый проект или откройте существующий.
-3. Откройте меню **Расширения** (Extensions).
-4. Вставьте URL репозитория:
+1. Open [https://brickcode.org](https://brickcode.org) (or MakeCode for EV3).
+2. Create a new project or open an existing one.
+3. Open **Extensions** from the gear menu.
+4. Paste the repository URL:
    ```text
    https://github.com/THEb0nny/brickcode-ev3-amperka-octoliner
    ```
-   и нажмите Enter.
+   and press Enter.
 
 ---
 
-## Автоматическая миграция I²C-адреса (`42 → 82`) и возврат к заводскому
+## Automatic I²C Address Migration (`42 → 82`) and Factory Restore
 
-Штатный драйвер ядра EV3 (`d_iic`) в фоновом режиме (в меню и `PortView`) периодически опрашивает 7-битные адреса `0x01..0x50` (`1..80`) 8-байтным чтением. Когда этот опрос попадает на заводской адрес Octoliner `42` (`0x2A`), прошивка STM32 зависает с удержанием линии `SCL` в нуле (`SCL_LOW`).
+The stock EV3 kernel I²C driver (`d_iic`) periodically scans 7-bit addresses `0x01..0x50` (`1..80`) in the background (in the brick menu and `PortView`) using 8-byte reads. When this scan hits the factory Octoliner address `42` (`0x2A`), the STM32 firmware stalls holding `SCL` low (`SCL_LOW`).
 
-Чтобы полностью исключить эту проблему:
-- При первом подключении Octoliner на адресе `42` расширение автоматически меняет его 7-битный I²C-адрес на **`82` (`0x52`)** (за пределами диапазона сканирования `d_iic`) и сохраняет его во flash-память датчика.
-- В стандартном `PortView` на EV3 порт с Octoliner будет отображаться как `UNKNOWN` — это ожидаемо и гарантирует, что ядро EV3 не вмешивается в работу датчика.
-- Если позже понадобится снова использовать этот же Octoliner с **Arduino / Raspberry Pi** на заводском адресе `42` (`0x2A`), вызовите один раз:
+To prevent this permanently:
+- When an Octoliner is first detected at address `42`, the extension automatically changes its 7-bit I²C address to **`82` (`0x52`)** (outside `d_iic`'s scan range) and saves it to STM32 flash.
+- In EV3's built-in `PortView`, the port with Octoliner will show as `UNKNOWN` — this is expected and ensures the EV3 kernel does not interfere with the sensor.
+- If you later want to use the same Octoliner back on **Arduino / Raspberry Pi** at factory address `42` (`0x2A`), call once:
   ```typescript
   sensors.octoliner4.restoreFactoryAddress();
   ```
 
 ---
 
-## Основные блоки и методы
+## Command Reference
 
-> **Ориентация каналов на плате Octoliner** (сенсорами вниз к полю, вид сверху на робота): канал **`7`** — крайний **левый** (`-100`), каналы **`3–4`** — **центр** (`0`), канал **`0`** — крайний **правый** (`+100`). Это полностью совпадает с официальной библиотекой Amperka `Octoliner`.
+Sensors are available on all 4 EV3 input ports as `sensors.octoliner1`, `sensors.octoliner2`, `sensors.octoliner3`, and `sensors.octoliner4`.
 
-### Положение линии (`linePosition`)
+> **Channel orientation on the Octoliner board** (sensors facing down toward the track, viewed from above the robot): channel **`7`** is far **left** (`-100`), channels **`3–4`** are **center** (`0`), and channel **`0`** is far **right** (`+100`). This matches the official Amperka `Octoliner` library.
+
+### Available Blocks
+
+| Group | Block | TypeScript | Output / Speed | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| **Line** | `%this line position %mode` | `linePosition(mode)` | `-100..+100` (`~6 ms` Fast / `~45 ms` Analog) | Line offset from center (`-100` left, `0` center, `+100` right) |
+| **Line** | `%this sees line` | `isOnLine()` | `boolean` (`~45 ms`) | `true` if any sensor detects the dark line |
+| **Line** | `%this sees intersection` | `isIntersection()` | `boolean` (`~45 ms`) | `true` if all 8 sensors detect black (`mask == 255`) |
+| **Line** | `%this binary pattern` | `readBitmask()` | `0..255` (`~45 ms`) | 8-bit line mask from 8 analog channels (auto-threshold) |
+| **Line** | `%this fast binary pattern` | `fastBitmask()` | `0..255` (`~6 ms`) | 8-bit line mask in a single I²C transaction |
+| **Channels** | `%this channel %channel value` | `readChannel(channel)` | `0..4095` (`~6 ms`) | Raw 12-bit ADC value for one channel (`0` white, `4095` black) |
+| **Configuration** | `set %this sensitivity to %value` | `setSensitivity(value)` | `void` (`0..255`, default `208`) | Sets phototransistor sensitivity (also tunes `Fast` mode threshold) |
+| **Configuration** | `set %this IR light %on` | `setIRLight(on)` | `void` (`ON`/`OFF`) | Turns IR LED illumination on or off (works identically on v1 & v2) |
+| **Configuration** | `set %this I2C address to %address` | `setAddress(address)` | `void` (`1..127`) | Sets target 7-bit I²C address in driver |
+| **Configuration** | `%this scan I2C address` | `scanAddress()` | `1..127` or `-1` | Scans port for a responding Octoliner and initializes it |
+
+### Additional TypeScript Methods
+
+| Method | Returns | Speed | Description |
+| :--- | :--- | :--- | :--- |
+| `readAllChannels()` | `number[]` | `~45 ms` | Reads all 8 raw 12-bit ADC channels (`0..4095`) into an array |
+| `lastChannels()` | `number[]` | `0 ms` | Returns cached channel values from the latest read (no I²C traffic) |
+| `lastBitmask()` | `number` | `0 ms` | Returns cached 8-bit mask (`0..255`, or `-1` on error) from the latest read |
+| `sensitivity()` | `number` | `0 ms` | Returns the currently configured sensitivity (`0..255`) |
+| `port()` | `number` | `0 ms` | Returns the EV3 input port number (`1..4`) |
+| `quickConnect(forceWake?)` | `number` | `~20–60 ms` | Quickly probes `82` / `42` / `66` and initializes the sensor |
+| `changeHardwareAddress(newAddr, saveToFlash?)` | `boolean` | `~150 ms` | Changes the sensor's hardware 7-bit I²C address (`8..119`) and optionally saves it to STM32 flash |
+| `restoreFactoryAddress()` | `boolean` | `~150 ms` | Restores factory 7-bit I²C address `42` (`0x2A`) in STM32 flash |
+
+### Enums
+
+- **`OctolinerMode`**:
+  - `OctolinerMode.Fast` — single-transaction hardware digital read (`~6 ms`, ~155 Hz, 15 discrete steps).
+  - `OctolinerMode.Analog` — 8-channel 12-bit ADC read with continuous weighted center of gravity (`~45 ms`, 1-unit resolution).
+- **`OctolinerChannel`**: `Channel0` (far right) … `Channel3` (center right), `Channel4` (center left) … `Channel7` (far left).
+
+### Usage Details
+
+#### Line Position (`linePosition`)
 ```typescript
-// Быстрый режим по умолчанию (~6 мс, ~155 Гц, 15 ступеней)
+// Fast mode (default, ~6 ms / ~155 Hz, 15 steps)
 let posFast = sensors.octoliner4.linePosition(OctolinerMode.Fast);
 
-// Плавный аналоговый режим (~45 мс, шаг 1, центр тяжести по 8x АЦП)
+// Smooth analog mode (~45 ms, 1-unit weighted CoG across 8x ADC)
 let posSmooth = sensors.octoliner4.linePosition(OctolinerMode.Analog);
 ```
-Возвращает отклонение линии от центра от **`-100`** (слева) через **`0`** (по центру) до **`+100`** (справа). При полной потере линии удерживает последнюю известную сторону (`-100` или `+100`).
+Returns line offset from center in the range **`-100`** (left) through **`0`** (center) to **`+100`** (right). If the line is lost, retains the last known side (`-100` or `+100`).
 
-### Битовая маска и кэш последнего замера
+#### Binary Pattern & Cached Mask
 ```typescript
-let fastMask = sensors.octoliner4.fastBitmask(); // ~6 мс, 1 I2C-запрос
-let analogMask = sensors.octoliner4.readBitmask(); // ~45 мс, автопорог по 8x АЦП
-let cachedMask = sensors.octoliner4.lastBitmask(); // 0 мс (результат последнего linePosition/Bitmask)
+let fastMask = sensors.octoliner4.fastBitmask(); // ~6 ms, single I2C read
+let analogMask = sensors.octoliner4.readBitmask(); // ~45 ms, auto-threshold 8x ADC
+let cachedMask = sensors.octoliner4.lastBitmask(); // 0 ms (from latest linePosition/Bitmask)
 ```
-8-битная маска (`1` — чёрное/линия, `0` — белое/фон): **бит 7 = канал 0 (правый)**, **бит 0 = канал 7 (левый)** — формат совместим с оригинальной библиотекой Amperka.
+8-bit mask (`1` = black/line, `0` = white/background): **bit 7 = channel 0 (right)**, **bit 0 = channel 7 (left)** — compatible with the official Amperka library.
 
-### Проверка наличия линии и перекрёстка
+#### Line & Intersection Detection
 ```typescript
 if (sensors.octoliner4.isOnLine()) {
-    // Датчик видит линию
+    // Sensor detects a line
 }
 
 if (sensors.octoliner4.isIntersection()) {
-    // Все 8 сенсоров видят чёрное (маска == 255)
+    // All 8 sensors see black (mask == 255)
 }
 ```
-> В быстром ПИД-цикле на `6 мс` вместо отдельного вызова `isIntersection()` / `isOnLine()` выгоднее проверять уже считанную маску `sensors.octoliner4.lastBitmask()` (`=== 255` или `=== 0`) — это занимает `0 мс`.
+> Inside a tight `6 ms` PID loop, prefer checking `sensors.octoliner4.lastBitmask()` (`=== 255` or `=== 0`) after `linePosition(OctolinerMode.Fast)` — it takes `0 ms` with no extra I²C read.
 
-### Чтение отдельных аналоговых каналов
+#### Reading Individual Analog Channels
 ```typescript
 let ch0 = sensors.octoliner4.readChannel(OctolinerChannel.Channel0); // 0..4095
-let all = sensors.octoliner4.readAllChannels(); // массив из 8 значений 0..4095
-let cached = sensors.octoliner4.lastChannels(); // кэш без нового I2C-запроса
+let all = sensors.octoliner4.readAllChannels(); // array of 8 values (0..4095)
+let cached = sensors.octoliner4.lastChannels(); // cached values without extra I2C reads
 ```
-Чем темнее поверхность, тем выше значение (`0` — яркий белый, `4095` — чёрный).
+Darker surfaces reflect less IR light and produce higher values (`0` = bright white, `4095` = black).
 
-### Настройка чувствительности, ИК-подсветки и адреса
+#### Sensitivity, IR Light, and Address Configuration
 ```typescript
-sensors.octoliner4.setSensitivity(208); // 0..255 (по умолчанию 208)
-sensors.octoliner4.setIRLight(true);    // вкл/выкл ИК-подсветки (одинаково на v1 и v2)
-sensors.octoliner4.setAddress(82);      // задать 7-битный I2C-адрес (по умолчанию 82)
-let found = sensors.octoliner4.scanAddress(); // поиск датчика на порту
-sensors.octoliner4.restoreFactoryAddress();   // вернуть заводской адрес 42 во flash
+sensors.octoliner4.setSensitivity(208); // 0..255 (default 208)
+sensors.octoliner4.setIRLight(true);    // IR illumination ON/OFF (works on v1 & v2)
+sensors.octoliner4.setAddress(82);      // set 7-bit I2C address (default 82)
+let found = sensors.octoliner4.scanAddress(); // scan port for sensor address
+sensors.octoliner4.restoreFactoryAddress();   // restore factory address 42 in flash
 ```
-> **Совет для режима `Fast`:** порог чёрное/белое в быстром режиме аппаратный (внутри STM32), поэтому при изменении высоты подвеса датчика один раз подберите `setSensitivity(...)` (обычно `190..240`) так, чтобы на белом поле все 8 битов были `0`, а на чёрной линии — чёткие `1`.
+> **Tip for `Fast` mode:** the black/white switching threshold is handled in hardware by the STM32 Schmitt trigger, so after changing sensor mounting height, tune `setSensitivity(...)` once (typically `190..240`) so white surfaces read all `0`s and the black line reads clean `1`s.
 
 ---
 
-## Пример: быстрый П-регулятор движения по линии (~155 Гц)
+## Example: High-Speed Proportional Line Follower (~155 Hz)
 
 ```typescript
 const baseSpeed = 50;
@@ -135,7 +174,7 @@ while (true) {
 }
 ```
 
-> Чтобы не терять скорость цикла (`~6 мс`), не выводите текст на экран EV3 (`brick.showString`) на каждой итерации — обновляйте экран не чаще раза в 100–200 мс или уберите вывод в боевом заезде.
+> To keep the full `~6 ms` loop speed, avoid calling `brick.showString(...)` on every iteration — throttle screen updates to every 100–200 ms or disable them during competition runs.
 
 ---
 
