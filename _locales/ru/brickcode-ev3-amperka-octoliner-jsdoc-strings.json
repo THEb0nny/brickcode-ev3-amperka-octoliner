@@ -1,0 +1,20 @@
+{
+  "OctolinerChannel": "Номера каналов датчика линии Октолайнер (0 — крайний правый, 7 — крайний левый при расположении сенсорами вниз)",
+  "OctolinerEvent": "События датчика линии",
+  "OctolinerMode": "Режим чтения положения линии на Октолайнере",
+  "sensors.OctolinerSensor.fastBitmask": "Быстрое (~6 мс) чтение 8-битной битовой маски за одну I2C-транзакцию. Бит 7 — канал 0 (правый), бит 0 — канал 7 (левый).",
+  "sensors.OctolinerSensor.isIntersection": "Проверяет, видит ли датчик перекрёсток (все 8 сенсоров на чёрном).",
+  "sensors.OctolinerSensor.isOnLine": "Проверяет, видит ли датчик линию.",
+  "sensors.OctolinerSensor.linePosition": "Возвращает положение линии относительно центра датчика от -100 (слева) до +100 (справа). 0 — линия по центру. При потере линии возвращает последнюю известную сторону (-100 или +100).",
+  "sensors.OctolinerSensor.linePosition|param|mode": "Режим чтения: быстрый (~6 мс) или аналоговый (~45 мс, плавный центр тяжести)",
+  "sensors.OctolinerSensor.readBitmask": "Возвращает 8-битную маску состояния линии (1 — чёрное, 0 — белое) по 8 аналоговым каналам с автопорогом. Бит 7 — канал 0 (правый), бит 0 — канал 7 (левый).",
+  "sensors.OctolinerSensor.readChannel": "Считывает сырое 12-битное аналоговое значение (0..4095) с одного канала. Чем темнее поверхность, тем выше значение.",
+  "sensors.OctolinerSensor.readChannel|param|channel": "Номер канала от 0 до 7",
+  "sensors.OctolinerSensor.scanAddress": "Сканирует I2C-адреса 1..127 на порту и возвращает первый ответивший адрес или -1.",
+  "sensors.OctolinerSensor.setAddress": "Устанавливает 7-битный I2C-адрес датчика (по умолчанию 82 для EV3).",
+  "sensors.OctolinerSensor.setAddress|param|address": "7-битный I2C-адрес (от 1 до 127)",
+  "sensors.OctolinerSensor.setIRLight": "Включает или выключает ИК-подсветку датчика (работает одинаково на Octoliner v1 и v2).",
+  "sensors.OctolinerSensor.setIRLight|param|on": "true — включить ИК-подсветку, false — выключить",
+  "sensors.OctolinerSensor.setSensitivity": "Устанавливает чувствительность фотоприёмников (от 0 до 255, по умолчанию 208).",
+  "sensors.OctolinerSensor.setSensitivity|param|value": "Уровень чувствительности от 0 до 255"
+}
