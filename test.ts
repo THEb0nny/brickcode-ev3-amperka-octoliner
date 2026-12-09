@@ -1,4 +1,4 @@
-// === OCTOLINER v0.2.23 UNIFIED linePosition(Fast / Analog) TEST (PORTS 1..4) ===
+// === OCTOLINER UNIFIED linePosition(Fast / Analog) TEST (PORTS 1..4) ===
 // Scans Ports 1..4 using per-port /dev/lms_tst_pin (without TST_PIN_ON) and per-port IIC_SET_CONN suppression.
 // Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
 // Live controls: ENTER toggles Fast (~6ms) / Analog (~45ms smooth CoG), UP/DOWN adjusts sensitivity.
@@ -27,7 +27,7 @@ function formatMaskBar(mask: number): string {
 
 function drawScanHeader(tstStr: string) {
     brick.clearScreen();
-    brick.showString("OCTOLINER v0.2.22 MODE", 1);
+    brick.showString("OCTOLINER SCAN MODE", 1);
     brick.showString(`${tstStr}              `, 2);
 }
 

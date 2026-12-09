@@ -1,7 +1,7 @@
 {
     "name": "amperka-octoliner",
-    "version": "0.2.23",
-    "description": "Amperka Octoliner 8-channel line follower sensor - beta",
+    "version": "1.0.0",
+    "description": "Amperka Octoliner 8-channel line follower sensor",
     "public": true,
     "dependencies": {
         "ev3": "*"
