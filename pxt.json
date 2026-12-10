@@ -2,7 +2,6 @@
     "name": "amperka-octoliner",
     "version": "1.0.0",
     "description": "Amperka Octoliner 8-channel line follower sensor",
-    "public": true,
     "dependencies": {
         "ev3": "*"
     },
@@ -14,10 +13,12 @@
         "_locales/ru/amperka-octoliner-jsdoc-strings.json"
     ],
     "testFiles": [
-        "test.ts"
+        "test.ts",
+        "test2.ts"
     ],
+    "public": true,
     "targetVersions": {
-        "target": "1.8.0",
+        "target": "1.8.0-8",
         "targetId": "ev3"
     },
     "supportedTargets": [
