@@ -134,7 +134,13 @@ while (portNum < 0) {
             const bus = sensors.fastI2c(pi + 1);
             const p82 = s.rawProbe(82, 0x00, -1, false);
             const p42 = (p82.indexOf("NACK") >= 0 || p82 === "ERR") ? s.rawProbe(42, 0x00, -1, false) : p82;
-            const lbl = p42 === p82 ? p82 : `8:${p82} 4:${p42}`;
+            let lbl = p42 === p82 ? p82 : `8:${p82} 4:${p42}`;
+            if (conn === 120 && p42 === "NACK_W") {
+                bus.setFrequency(20);
+                const found = bus.scan();
+                bus.setFrequency(100);
+                lbl = found.length > 0 ? `sc:${found[0]}` : "NACKW sc-";
+            }
             brick.showString(`P${pi + 1}:c${conn} ${lbl}    `, row++);
             if (row <= 12) {
                 brick.showString(` ${bus.debugPins()}       `, row++);

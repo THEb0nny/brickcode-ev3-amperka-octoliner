@@ -537,28 +537,33 @@ namespace sensors {
             if (!this._bus.init()) return -1;
             const cur = this._wireAddress & 0x7F;
             const quickAddrs = [cur, OCTOLINER_EV3_SAFE_ADDR, OCTOLINER_I2C_ADDR, 66];
-            for (let pass = 0; pass < 2; pass++) {
-                for (let i = 0; i < quickAddrs.length; i++) {
-                    const wire = quickAddrs[i];
-                    let dup = false;
-                    for (let j = 0; j < i; j++) {
-                        if (quickAddrs[j] === wire) {
-                            dup = true;
-                            break;
+            const freqs = [100, 50, 20, 10];
+            for (let fi = 0; fi < freqs.length; fi++) {
+                this._bus.setFrequency(freqs[fi]);
+                for (let pass = 0; pass < 2; pass++) {
+                    for (let i = 0; i < quickAddrs.length; i++) {
+                        const wire = quickAddrs[i];
+                        let dup = false;
+                        for (let j = 0; j < i; j++) {
+                            if (quickAddrs[j] === wire) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (dup) continue;
+                        if (this.probeWireAddress(wire)) {
+                            this._wireAddress = wire;
+                            this._address = wire;
+                            this.initHardware();
+                            return this._address;
                         }
                     }
-                    if (dup) continue;
-                    if (this.probeWireAddress(wire)) {
-                        this._wireAddress = wire;
-                        this._address = wire;
-                        this.initHardware();
-                        return this._address;
+                    if (pass === 0 && forceWake && fi === 0) {
+                        pause(25);
                     }
                 }
-                if (pass === 0 && forceWake) {
-                    pause(25);
-                }
             }
+            this._bus.setFrequency(100);
             return -1;
         }
 
