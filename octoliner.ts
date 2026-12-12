@@ -555,6 +555,9 @@ namespace sensors {
                         return this._address;
                     }
                 }
+                if (pass === 0 && forceWake) {
+                    pause(25);
+                }
             }
             return -1;
         }

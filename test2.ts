@@ -123,6 +123,31 @@ brick.showString("Scanning Ports 1..4...", 1);
 let portNum = findOctolinerPort();
 while (portNum < 0) {
     brick.showString("Connect Octoliner...", 3);
+    const allSensors = [sensors.octoliner1, sensors.octoliner2, sensors.octoliner3, sensors.octoliner4];
+    let row = 5;
+    for (let pi = 0; pi < allSensors.length && row <= 11; pi++) {
+        const s = allSensors[pi];
+        const conn = s.analogConn();
+        if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
+            brick.showString(`P${pi + 1}:c${conn} LEGO            `, row++);
+        } else {
+            const bus = sensors.fastI2c(pi + 1);
+            const p82 = s.rawProbe(82, 0x00, -1, false);
+            const p42 = (p82.indexOf("NACK") >= 0 || p82 === "ERR") ? s.rawProbe(42, 0x00, -1, false) : p82;
+            const lbl = p42 === p82 ? p82 : `8:${p82} 4:${p42}`;
+            brick.showString(`P${pi + 1}:c${conn} ${lbl}    `, row++);
+            if (row <= 12) {
+                brick.showString(` ${bus.debugPins()}       `, row++);
+            }
+        }
+    }
+    if (row <= 12) {
+        const st = sensors.fastI2c(4).getStats();
+        brick.showString(`H:${st.hwAvailable ? 1 : 0} hd:${st.halfDelayReads} b:${Math.round(st.baseBitUs)}  `, row++);
+    }
+    while (row <= 12) {
+        brick.showString("                      ", row++);
+    }
     pause(300);
     portNum = findOctolinerPort();
 }
