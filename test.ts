@@ -1,266 +1,242 @@
-// === OCTOLINER UNIFIED linePosition(Fast / Analog) TEST (PORTS 1..4) ===
-// Scans Ports 1..4 using per-port /dev/lms_tst_pin (without TST_PIN_ON) and per-port IIC_SET_CONN suppression.
-// Leaves NXT/EV3 sensors, motor encoders, and power rails completely untouched.
-// Live controls: ENTER toggles Fast (~6ms) / Analog (~45ms smooth CoG), UP/DOWN adjusts sensitivity.
+// === OCTOLINER FAST I2C BENCHMARK & LIVE TEST ===
+// Automatically finds Octoliner on Ports 1..4 (without touching LEGO/NXT ports),
+// runs zero-UI batch benchmarks for Fast/Mask/Analog/Channel, then enters live monitor.
+// Controls in live monitor:
+// - ENTER: toggle Fast / Analog
+// - UP / DOWN: sensitivity +4 / -4
+// - LEFT: re-run batch benchmark
 
-// const ports: sensors.OctolinerSensor[] = [
-//     sensors.octoliner1,
-//     sensors.octoliner2,
-//     sensors.octoliner3,
-//     sensors.octoliner4
-// ];
-
-// function isValidUidStr(uid: string): boolean {
-//     return uid !== "BUS_LOW" && uid !== "SCL_LOW" && uid !== "NACK_W" &&
-//         uid !== "NACK_R" && uid !== "NACK_D" && uid !== "NO_TST" && uid !== "ERR";
-// }
-
-// function formatMaskBar(mask: number): string {
-//     if (mask < 0) return "--------";
-//     // Display physically LEFT -> RIGHT: channel 7 (bit 0) on left .. channel 0 (bit 7) on right
-//     let s = "";
-//     for (let b = 0; b < 8; b++) {
-//         s += ((mask & (1 << b)) !== 0) ? "#" : ".";
-//     }
-//     return s;
-// }
-
-// function drawScanHeader(tstStr: string) {
-//     brick.clearScreen();
-//     brick.showString("OCTOLINER SCAN MODE", 1);
-//     brick.showString(`${tstStr}              `, 2);
-// }
-
-// function runLive(sensor: sensors.OctolinerSensor, portNum: number, addr: number, slotStr: string, uidStr: string) {
-//     let fastMode = true; // true=Fast (~6ms), false=Analog (~45ms smooth CoG)
-//     let sens = sensor.sensitivity();
-//     let enterWasDown = false;
-//     let upWasDown = false;
-//     let downWasDown = false;
-
-//     brick.clearScreen();
-//     brick.showString(`OK! P${portNum} A=${addr} FAST   `, 1);
-//     brick.showString(`SLOT:${slotStr}      `, 2);
-//     brick.showString(`UID:${uidStr}       `, 3);
-//     brick.showString(`OK:Mode U/D:Sens(${sens})`, 11);
-//     brick.showString("Unplug to test next...", 12);
-
-//     let disconnectFrames = 0;
-//     let lastDraw = 0;
-//     let hzWindowStart = control.millis();
-//     let hzFrames = 0;
-//     let hzDisplay = 0;
-//     let dtSum = 0;
-//     let dtCount = 0;
-//     let dtDisplay = 0;
-
-//     while (true) {
-//         const mode = fastMode ? OctolinerMode.Fast : OctolinerMode.Analog;
-//         const t0 = control.millis();
-//         const pos = sensor.linePosition(mode);
-//         const dt = control.millis() - t0;
-
-//         dtSum += dt;
-//         dtCount++;
-//         hzFrames++;
-
-//         const mask = sensor.lastBitmask();
-//         const anyValid = mask >= 0;
-//         if (!anyValid) {
-//             disconnectFrames++;
-//             if (disconnectFrames >= 3) {
-//                 sensor.setAddress(addr);
-//                 return;
-//             }
-//         } else {
-//             disconnectFrames = 0;
-//         }
-
-//         const now = control.millis();
-//         if (now - hzWindowStart >= 500) {
-//             const elapsed = now - hzWindowStart;
-//             hzDisplay = Math.round((hzFrames * 1000) / Math.max(1, elapsed));
-//             dtDisplay = Math.round(dtSum / Math.max(1, dtCount));
-//             hzWindowStart = now;
-//             hzFrames = 0;
-//             dtSum = 0;
-//             dtCount = 0;
-//         }
-
-//         if (now - lastDraw >= 120) {
-//             lastDraw = now;
-//             const modeTag = fastMode ? "FAST" : "ANLG";
-//             brick.showString(`OK! P${portNum} A=${addr} ${modeTag}   `, 1);
-
-//             if (fastMode) {
-//                 brick.showString(`LINE:[${formatMaskBar(mask)}] S:${sens}  `, 5);
-//                 brick.showString(`Mask:${mask} (1=blk 0=wht) `, 6);
-//             } else {
-//                 const vals = sensor.lastChannels();
-//                 brick.showString(`0-3:${vals[0]} ${vals[1]} ${vals[2]} ${vals[3]}        `, 5);
-//                 brick.showString(`4-7:${vals[4]} ${vals[5]} ${vals[6]} ${vals[7]}        `, 6);
-//             }
-
-//             if (anyValid) {
-//                 brick.showString(`Pos:${pos} dt:${dtDisplay}ms ${hzDisplay}Hz  `, 8);
-//             } else {
-//                 brick.showString("Pos:--- (unplugged)   ", 8);
-//             }
-//             brick.showString(`${sensor.debugInfo()}        `, 10);
-//             brick.showString(`OK:Mode U/D:Sens(${sens}) `, 11);
-
-//             // Yield briefly once per ~120ms redraw so buttonPoller & Back button stay responsive
-//             pause(1);
-
-//             const enterDown = brick.buttonEnter.isPressed();
-//             if (enterDown && !enterWasDown) {
-//                 fastMode = !fastMode;
-//                 hzWindowStart = control.millis();
-//                 hzFrames = 0;
-//                 dtSum = 0;
-//                 dtCount = 0;
-//             }
-//             enterWasDown = enterDown;
-
-//             const upDown = brick.buttonUp.isPressed();
-//             if (upDown && !upWasDown) {
-//                 sens = Math.min(255, sens + 4);
-//                 sensor.setSensitivity(sens);
-//             }
-//             upWasDown = upDown;
-
-//             const downDown = brick.buttonDown.isPressed();
-//             if (downDown && !downWasDown) {
-//                 sens = Math.max(120, sens - 4);
-//                 sensor.setSensitivity(sens);
-//             }
-//             downWasDown = downDown;
-//         }
-//     }
-// }
-
-// const tstInfo = ports[0].tstStatus();
-// drawScanHeader(tstInfo);
-
-// let startupScanPasses = 6;
-
-// while (true) {
-//     let anyStuck = false;
-//     let stuckCode = "";
-//     let foundAndReturned = false;
-
-//     for (let i = 0; i < ports.length; i++) {
-//         const s = ports[i];
-//         const portNum = i + 1;
-//         const conn = s.analogConn();
-//         // Leave connected NXT/EV3 sensors (e.g. NXT Light Sensor = 119, EV3 UART = 122) completely untouched!
-//         if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
-//             brick.showString(`P${portNum}:LEGO(${conn})          `, 4 + i);
-//             continue;
-//         }
-
-//         const pins = s.busPins();
-//         if (startupScanPasses <= 0 && conn === 126 && pins === "1,0") {
-//             brick.showString(`P${portNum}[1,0] ${conn}:---     `, 4 + i);
-//             continue;
-//         }
-
-//         let probeAddr = 82;
-//         let slotStr = s.rawProbe(82, 0x11, -1);
-//         if (slotStr === "NACK_W") {
-//             const slot42 = s.rawProbe(42, 0x11, -1);
-//             if (slot42 === "115,108,111,116" || slot42 !== "NACK_W") {
-//                 probeAddr = 42;
-//                 slotStr = slot42;
-//             }
-//         }
-//         const afterPins = s.busPins();
-//         brick.showString(`P${portNum}[${afterPins}] ${conn}:${slotStr} `, 4 + i);
-
-//         if (slotStr === "SCL_LOW" || slotStr === "BUS_LOW" || slotStr === "NACK_W") {
-//             if (!(conn === 126 && afterPins === "1,0")) {
-//                 anyStuck = true;
-//                 stuckCode = `${portNum}:${slotStr}`;
-//             }
-//         }
-
-//         let matched = (slotStr === "115,108,111,116");
-//         let uidStr = "";
-//         if (matched || afterPins === "1,1") {
-//             uidStr = s.rawProbe(probeAddr, 0x00, -1);
-//             if (!matched && isValidUidStr(uidStr)) {
-//                 matched = true;
-//             }
-//         }
-
-//         if (matched) {
-//             const addr = s.quickConnect(false);
-//             if (addr > 0) {
-//                 runLive(s, portNum, addr, slotStr, uidStr);
-//                 drawScanHeader(tstInfo);
-//                 startupScanPasses = 6;
-//                 foundAndReturned = true;
-//                 break;
-//             }
-//         }
-//     }
-
-//     if (startupScanPasses > 0) startupScanPasses--;
-
-//     if (!foundAndReturned) {
-//         if (anyStuck) {
-//             brick.showString(`Stuck P${stuckCode}->Replug`, 10);
-//         } else {
-//             brick.showString("Plug in Port 1..4...  ", 10);
-//         }
-//         pause(100);
-//     }
-// }
-
-// === OCTOLINER LINE FOLLOWER (PD-CONTROL) ===
-
-// 1. Настройка портов (измените при необходимости)
-const lineSensor = sensors.octoliner1; // Датчик линии в порту 1
-
-motors.mediumB.setInverted(true);
-
-// 2. Параметры регулятора и скорости
-const BASE_SPEED = 80;   // Базовая скорость (0..100)
-const KP = 0.7;         // Пропорциональный коэффициент (резкость поворота)
-const KD = 1.5;          // Дифференциальный коэффициент (гашение раскачки)
-const SENSITIVITY = 210; // Чувствительность датчика (120..255)
-
-// Инициализация датчика
-lineSensor.quickConnect(false);
-lineSensor.setSensitivity(SENSITIVITY);
-
-let lastError = 0;
-let lastTime = control.millis();
-
-// Основной цикл движения
-while (true) {
-    const now = control.millis();
-    const dt = Math.max(1, now - lastTime); // Шаг времени в миллисекундах
-    lastTime = now;
-
-    // Используем OctolinerMode.Fast (~6 мс) для максимальной частоты цикла.
-    // Если нужна более плавная центровка на невысокой скорости, замените на OctolinerMode.Analog (~45 мс).
-    const pos = lineSensor.linePosition(OctolinerMode.Fast);
-
-    // Если линия видна (обычно pos в диапазоне примерно от -100 до +100, центр = 0)
-    if (lineSensor.lastBitmask() >= 0) {
-        const error = pos; // Целевое значение по центру = 0
-        const derivative = (error - lastError) / dt;
-        const u = (error * KP) + (derivative * KD);
-        // В зависимости от полярности pos и моторов знак перед turn может потребоваться инвертировать (-turn)
-        motors.mediumB.run(BASE_SPEED + u);
-        motors.mediumC.run(BASE_SPEED - u);
-        lastError = error;
-    } else {
-        // Если линия потеряна, продолжаем поворачивать в сторону последней известной ошибки
-        const recoveryTurn = lastError > 0 ? 35 : -35;
-        motors.mediumB.run(BASE_SPEED * 0.6 + recoveryTurn);
-        motors.mediumC.run(BASE_SPEED * 0.6 - recoveryTurn);
+function formatMask(mask: number): string {
+    if (mask < 0) return "--------";
+    let s = "";
+    for (let b = 0; b < 8; b++) {
+        s += ((mask & (1 << b)) !== 0) ? "#" : ".";
     }
-    pause(6);
+    return s;
+}
+
+function findOctolinerPort(): number {
+    const all = [sensors.octoliner1, sensors.octoliner2, sensors.octoliner3, sensors.octoliner4];
+    for (let i = 0; i < all.length; i++) {
+        const s = all[i];
+        const conn = s.analogConn();
+        // Skip LEGO NXT/EV3 sensors so they stay completely untouched
+        if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
+            continue;
+        }
+        if (s.quickConnect(true) > 0) {
+            return i + 1;
+        }
+    }
+    return -1;
+}
+
+function getSensorByPort(portNum: number): sensors.OctolinerSensor {
+    if (portNum === 1) return sensors.octoliner1;
+    if (portNum === 2) return sensors.octoliner2;
+    if (portNum === 3) return sensors.octoliner3;
+    return sensors.octoliner4;
+}
+
+function benchOp(iters: number, fn: () => void): number[] {
+    let maxUs = 0;
+    const tStart = control.micros();
+    for (let i = 0; i < iters; i++) {
+        const t0 = control.micros();
+        fn();
+        const dt = control.micros() - t0;
+        if (dt > maxUs) maxUs = dt;
+    }
+    const totalUs = Math.max(1, control.micros() - tStart);
+    const avgUs = Math.round(totalUs / iters);
+    const hz = Math.round((iters * 1000000) / totalUs);
+    return [avgUs, maxUs, hz];
+}
+
+function fmtTenthsMs(us: number): string {
+    const t = Math.round(us / 100);
+    const whole = Math.floor(t / 10);
+    const frac = t % 10;
+    return `${whole}.${frac}`;
+}
+
+function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): void {
+    const bus = sensors.fastI2c(portNum);
+    while (true) {
+        brick.clearScreen();
+        brick.showString(`BENCH P${portNum} ${sensor.tstStatus()}`, 1);
+        brick.showString("Measuring (no UI)...", 3);
+
+        // Warm up
+        sensor.linePosition(OctolinerMode.Fast);
+        bus.resetStats();
+
+        const fastRes = benchOp(500, () => {
+            sensor.linePosition(OctolinerMode.Fast);
+        });
+        const wireFastUs = bus.getStats().lastDurationUs;
+        pause(1);
+
+        const maskRes = benchOp(500, () => {
+            sensor.fastBitmask();
+        });
+        pause(1);
+
+        const anlgRes = benchOp(100, () => {
+            sensor.linePosition(OctolinerMode.Analog);
+        });
+        pause(1);
+
+        const chRes = benchOp(200, () => {
+            sensor.readChannel(OctolinerChannel.Channel0);
+        });
+        const st = bus.getStats();
+
+        // Summary screen (hold until ENTER -> Live or LEFT -> Re-run)
+        brick.clearScreen();
+        brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
+        brick.showString(`STR:${st.stretchTimeouts} HW:${st.hwAvailable ? 1 : 0}`, 2);
+        brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 4);
+        brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms wire:${wireFastUs}us`, 5);
+        brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 6);
+        brick.showString(`ANLG:${fmtTenthsMs(anlgRes[0])}ms ${anlgRes[2]}Hz`, 7);
+        brick.showString(`CH0 :${fmtTenthsMs(chRes[0])}ms ${chRes[2]}Hz`, 8);
+        brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%`, 10);
+        brick.showString("ENTER:Live  L:Re-run", 12);
+
+        while (true) {
+            if (brick.buttonEnter.isPressed()) {
+                while (brick.buttonEnter.isPressed()) pause(10);
+                return;
+            }
+            if (brick.buttonLeft.isPressed()) {
+                while (brick.buttonLeft.isPressed()) pause(10);
+                break;
+            }
+            pause(20);
+        }
+    }
+}
+
+brick.clearScreen();
+brick.showString("Scanning Ports 1..4...", 1);
+let portNum = findOctolinerPort();
+while (portNum < 0) {
+    brick.showString("Connect Octoliner...", 3);
+    const allSensors = [sensors.octoliner1, sensors.octoliner2, sensors.octoliner3, sensors.octoliner4];
+    let row = 5;
+    for (let pi = 0; pi < allSensors.length && row <= 11; pi++) {
+        const s = allSensors[pi];
+        const conn = s.analogConn();
+        if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
+            brick.showString(`P${pi + 1}:c${conn} LEGO            `, row++);
+        } else {
+            const bus = sensors.fastI2c(pi + 1);
+            const p82 = s.rawProbe(82, 0x00, -1, false);
+            const p42 = (p82.indexOf("NACK") >= 0 || p82 === "ERR") ? s.rawProbe(42, 0x00, -1, false) : p82;
+            let lbl = p42 === p82 ? p82 : `8:${p82} 4:${p42}`;
+            if (conn === 120 && p42 === "NACK_W") {
+                bus.setFrequency(20);
+                const found = bus.scan();
+                bus.setFrequency(100);
+                lbl = found.length > 0 ? `sc:${found[0]}` : "NACKW sc-";
+            }
+            brick.showString(`P${pi + 1}:c${conn} ${lbl}    `, row++);
+            if (row <= 12) {
+                brick.showString(` ${bus.debugPins()}       `, row++);
+            }
+        }
+    }
+    if (row <= 12) {
+        const st = sensors.fastI2c(4).getStats();
+        brick.showString(`H:${st.hwAvailable ? 1 : 0} hd:${st.halfDelayReads} b:${Math.round(st.baseBitUs)}  `, row++);
+    }
+    while (row <= 12) {
+        brick.showString("                      ", row++);
+    }
+    pause(300);
+    portNum = findOctolinerPort();
+}
+
+const octo = getSensorByPort(portNum);
+runBatchBenchmark(octo, portNum);
+
+let fastMode = true;
+let sens = octo.sensitivity();
+let enterDownPrev = false;
+let upDownPrev = false;
+let downDownPrev = false;
+let leftDownPrev = false;
+
+let lastDraw = 0;
+let winStart = control.millis();
+let frames = 0;
+let hzDisp = 0;
+let dtSumUs = 0;
+let avgUsDisp = 0;
+
+brick.clearScreen();
+
+while (true) {
+    const t0 = control.micros();
+    const pos = octo.linePosition(fastMode ? OctolinerMode.Fast : OctolinerMode.Analog);
+    dtSumUs += (control.micros() - t0);
+    frames++;
+
+    const now = control.millis();
+    if (now - winStart >= 500) {
+        const elMs = Math.max(1, now - winStart);
+        hzDisp = Math.round((frames * 1000) / elMs);
+        avgUsDisp = Math.round(dtSumUs / Math.max(1, frames));
+        winStart = now;
+        frames = 0;
+        dtSumUs = 0;
+    }
+
+    if (now - lastDraw >= 200) {
+        lastDraw = now;
+        const m = octo.lastBitmask();
+        brick.showString(`P${portNum} ${fastMode ? "FAST" : "ANLG"} S:${sens}   `, 1);
+        brick.showString(`LINE:[${formatMask(m)}]`, 3);
+        brick.showString(`Pos:${pos}  Mask:${m}   `, 4);
+        brick.showString(`dt:${fmtTenthsMs(avgUsDisp)}ms ${hzDisp}Hz   `, 6);
+        brick.showString(`${octo.debugInfo()}   `, 8);
+        brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%   `, 10);
+        brick.showString("OK:Mode U/D:Sens L:Bm", 12);
+
+        pause(1);
+
+        const enterDown = brick.buttonEnter.isPressed();
+        if (enterDown && !enterDownPrev) {
+            fastMode = !fastMode;
+            winStart = control.millis();
+            frames = 0;
+            dtSumUs = 0;
+        }
+        enterDownPrev = enterDown;
+
+        const upDown = brick.buttonUp.isPressed();
+        if (upDown && !upDownPrev) {
+            sens = Math.min(255, sens + 4);
+            octo.setSensitivity(sens);
+        }
+        upDownPrev = upDown;
+
+        const downDown = brick.buttonDown.isPressed();
+        if (downDown && !downDownPrev) {
+            sens = Math.max(80, sens - 4);
+            octo.setSensitivity(sens);
+        }
+        downDownPrev = downDown;
+
+        const leftDown = brick.buttonLeft.isPressed();
+        if (leftDown && !leftDownPrev) {
+            runBatchBenchmark(octo, portNum);
+            brick.clearScreen();
+            winStart = control.millis();
+            frames = 0;
+            dtSumUs = 0;
+        }
+        leftDownPrev = leftDown;
+    }
 }
