@@ -48,7 +48,6 @@ namespace sensors {
 
     // Amperka GpioExpander / Octoliner I2C commands (i2cioCommands.h)
     const CMD_UID = 0x00;
-    const CMD_RESET_SLAVE = 0x01;
     const CMD_CHANGE_I2C_ADDR = 0x02;
     const CMD_SAVE_I2C_ADDR = 0x03;
     const CMD_PORT_MODE_INPUT = 0x04;
@@ -66,119 +65,15 @@ namespace sensors {
     const SENSOR_PINS_MASK_HI = 0x01;
     const SENSOR_PINS_MASK_LO = 0xFE;
 
-    // EV3 kernel compatibility constants:
-    // Uses per-port /dev/lms_tst_pin (TST_PIN_WRITE / TST_PIN_READ) without TST_PIN_ON,
-    // keeping TestMode == 0 so NXT analog sensors, EV3 sensors, motor encoders, and power rails stay untouched.
-    // Per-port IIC_SET_CONN stops d_iic.c 8-byte autodetect (which locks STM32 in TXIS) ONLY on Octoliner's port.
-    const ANALOG_OFF_IN_DCM = 5156;
+    // EV3 /dev/lms_analog InConn offset for passive diagnostic port inspection
     const ANALOG_OFF_IN_CONN = 5160;
     const ANALOG_MMAP_SIZE = 5172;
 
-    const TST_PIN_READ = 0xc00b7403;
-    const TST_PIN_WRITE = 0xc00b7404;
-    const IIC_SET_CONN = 0xc00c6902;
-
-    const PIN_CHAR_LOW = 48; // '0'
-    const PIN_CHAR_HIGH = 49; // '1'
-    const PIN_CHAR_FLOAT = 120; // 'x'
-
-    let _tstInitTried = false;
-    let _tstReady = false;
-    let _analogMM: MMap = null;
-    let _tstMM: MMap = null;
-    let _i2cConnMM: MMap = null;
-    let _claimedPorts: boolean[] = [false, false, false, false];
-    let _portLastConn: number[] = [-1, -1, -1, -1];
-    let _portQuietUntil: number[] = [0, 0, 0, 0];
-    let _portLastQuietCall: number[] = [0, 0, 0, 0];
-    let _tstInitMsg = "INIT";
-
-    function disableKernelI2cForPort(port: number) {
-        if (!_i2cConnMM) return;
-        const devcon = control.createBuffer(12);
-        for (let p = 0; p < 4; p++) {
-            if (p === port || _claimedPorts[p]) {
-                // Stop d_iic.c ONLY on claimed Octoliner port(s)
-                devcon.setNumber(NumberFormat.UInt8LE, p, 0);
-                devcon.setNumber(NumberFormat.UInt8LE, 4 + p, 0);
-                devcon.setNumber(NumberFormat.UInt8LE, 8 + p, 0);
-            } else if (_analogMM) {
-                devcon.setNumber(NumberFormat.UInt8LE, p, _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + p));
-                devcon.setNumber(NumberFormat.UInt8LE, 4 + p, _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_DCM + p));
-                devcon.setNumber(NumberFormat.UInt8LE, 8 + p, 0);
-            }
-        }
-        _i2cConnMM.ioctl(IIC_SET_CONN, devcon);
-    }
-
-    function ensurePortQuiet(port: number, force: boolean) {
-        if (!_tstReady || port < 0 || port >= 4) return;
-        const conn = _analogMM ? _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + port) : -1;
-        const now = control.millis();
-        const firstClaim = !_claimedPorts[port];
-        _claimedPorts[port] = true;
-
-        const connChanged = conn !== _portLastConn[port];
-        if (connChanged) {
-            _portLastConn[port] = conn;
-            if (conn === 120) {
-                // lms2012 c_input.c wakes d_iic.c (~10-50ms after InConn becomes 120),
-                // and d_iic scans 0x01..0x50 across ~1.5s. Suppress it across that window.
-                _portQuietUntil[port] = now + 1500;
-            }
-        }
-
-        if (force || firstClaim || connChanged) {
-            disableKernelI2cForPort(port);
-            _portLastQuietCall[port] = now;
-            if (firstClaim) {
-                if (_portQuietUntil[port] < now + 1500) {
-                    _portQuietUntil[port] = now + 1500;
-                }
-                // Let d_iic.c finish any active ~10ms FIQ transfer and run IicPortDisable on first claim
-                pause(12);
-            } else if (conn === 120 && force) {
-                pause(4);
-            }
-            return;
-        }
-
-        if (conn === 120 && now < _portQuietUntil[port] && (now - _portLastQuietCall[port]) >= 50) {
-            disableKernelI2cForPort(port);
-            _portLastQuietCall[port] = now;
-        }
-    }
-
-    function releaseClaimedPort(port: number) {
-        if (port < 0 || port >= 4) return;
-        _claimedPorts[port] = false;
-        _portLastConn[port] = -1;
-        _portQuietUntil[port] = 0;
-    }
-
-    function ensureBusBackend(port: number, claimPort: boolean, forceQuiet: boolean = false): boolean {
-        if (!_tstInitTried) {
-            _tstInitTried = true;
-            _analogMM = control.mmap("/dev/lms_analog", ANALOG_MMAP_SIZE, 0);
-            _i2cConnMM = control.mmap("/dev/lms_iic", 0, 0);
-            _tstMM = control.mmap("/dev/lms_tst_pin", 0, 0);
-
-            if (!_tstMM) {
-                _tstInitMsg = "NO TST";
-                return false;
-            }
-            _tstReady = true;
-            _tstInitMsg = "TST:SAFE";
-        }
-
-        if (_tstReady && claimPort) {
-            ensurePortQuiet(port, forceQuiet);
-        }
-        return _tstReady;
-    }
-
     //% fixedInstances
     export class OctolinerSensor extends internal.I2cSensor {
+        private readonly _bus: FastI2cBus;
+        private _analogMM: MMap;
+        private _analogChecked: boolean;
         private _initialized: boolean;
         private _sensitivity: number;
         private _lastPosition: number;
@@ -191,20 +86,23 @@ namespace sensors {
         private _lastBytes: number[];
         private _lastIoctlResult: number;
         private _lastStatus: number;
-        private _wrBuf: Buffer;
-        private _rdBuf: Buffer;
-        private _sclOut: boolean;
-        private _sdaOut: boolean;
-        private _lastScl: number;
-        private _lastSda: number;
-        private _busSynced: boolean;
-        private _spinAcc: number;
         private _lastValues: number[];
         private _digitalInputReady: boolean;
         private _lastMask: number;
 
+        // Pre-allocated buffers for zero-allocation FastI2cBus transactions
+        private readonly _cmd1: Buffer;
+        private readonly _cmd2: Buffer;
+        private readonly _cmd3: Buffer;
+        private readonly _cmd4: Buffer;
+        private readonly _rd2: Buffer;
+        private readonly _rd4: Buffer;
+
         constructor(port: number) {
             super(port);
+            this._bus = sensors.fastI2c(port);
+            this._analogMM = null;
+            this._analogChecked = false;
             this._initialized = false;
             this._sensitivity = 208;
             this._lastPosition = 0;
@@ -217,27 +115,18 @@ namespace sensors {
             this._lastBytes = [-1, -1];
             this._lastIoctlResult = -1;
             this._lastStatus = 0;
-            this._wrBuf = control.createBuffer(11);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 1, 5);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 2, PIN_CHAR_LOW); // Pin 1: 0 (no 9V)
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 3, PIN_CHAR_FLOAT); // Pin 2: float
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, PIN_CHAR_FLOAT); // Pin 5: SCL
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, PIN_CHAR_FLOAT); // Pin 6: SDA
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 6, PIN_CHAR_HIGH); // Buf disable: HIGH (off)
-            this._rdBuf = control.createBuffer(11);
-            this._rdBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
-            this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6); // Lng-- reads 5 pins into [2..6]
-            this._sclOut = true;
-            this._sdaOut = true;
-            this._lastScl = 1;
-            this._lastSda = 0;
-            this._busSynced = false;
-            this._spinAcc = 0;
             this._lastValues = [-1, -1, -1, -1, -1, -1, -1, -1];
             this._digitalInputReady = false;
             this._lastMask = -1;
-            // Do NOT call _setMode(0): that invokes setI2cMode() and wakes d_iic 8-byte autodetect!
+
+            this._cmd1 = control.createBuffer(1);
+            this._cmd2 = control.createBuffer(2);
+            this._cmd3 = control.createBuffer(3);
+            this._cmd4 = control.createBuffer(4);
+            this._rd2 = control.createBuffer(2);
+            this._rd4 = control.createBuffer(4);
+
+            // Do NOT call _setMode(0): that invokes setI2cMode() and wakes kernel d_iic!
             this.realMode = 0;
             this.mode = 0;
         }
@@ -247,7 +136,7 @@ namespace sensors {
         }
 
         _activated() {
-            // Keep d_iic inactive when using TST_PIN open-drain I2C
+            // Keep d_iic inactive when using FastI2cBus
         }
 
         /**
@@ -262,415 +151,141 @@ namespace sensors {
         }
 
         /**
-         * Return active state so getBytes() always reads from this port
+         * Return active state so sensor queries always run on this port
          */
         isActive(): boolean {
             return true;
         }
 
         /**
-         * Ensures /dev/lms_tst_pin is ready and kernel d_iic is idle on this port.
-         */
-        private wakeDriver(force: boolean = false) {
-            if (!ensureBusBackend(this._port, true, force)) return;
-            this.ensureBufDisabled();
-        }
-
-        private ensureBufDisabled() {
-            if (!_tstReady || !_tstMM) return;
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, PIN_CHAR_FLOAT);
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, PIN_CHAR_FLOAT);
-            _tstMM.ioctl(TST_PIN_WRITE, this._wrBuf);
-            this._sclOut = true;
-            this._sdaOut = true;
-            this._busSynced = true;
-        }
-
-        private busyDelay() {
-            let acc = 0;
-            for (let i = 0; i < 4; i++) {
-                acc += i;
-            }
-            this._spinAcc = acc;
-        }
-
-        private writeBusPins(sclHigh: boolean, sdaHigh: boolean, force: boolean = false) {
-            if (!force && this._busSynced && this._sclOut === sclHigh && this._sdaOut === sdaHigh) {
-                return;
-            }
-            this._sclOut = sclHigh;
-            this._sdaOut = sdaHigh;
-            this._busSynced = true;
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 4, sclHigh ? PIN_CHAR_FLOAT : PIN_CHAR_LOW); // Pin 5: SCL
-            this._wrBuf.setNumber(NumberFormat.UInt8LE, 5, sdaHigh ? PIN_CHAR_FLOAT : PIN_CHAR_LOW); // Pin 6: SDA
-            _tstMM.ioctl(TST_PIN_WRITE, this._wrBuf);
-        }
-
-        private readBusPins() {
-            this._rdBuf.setNumber(NumberFormat.UInt8LE, 0, this._port);
-            this._rdBuf.setNumber(NumberFormat.UInt8LE, 1, 6);
-            _tstMM.ioctl(TST_PIN_READ, this._rdBuf);
-            this._lastScl = this._rdBuf.getNumber(NumberFormat.UInt8LE, 4) === PIN_CHAR_HIGH ? 1 : 0;
-            this._lastSda = this._rdBuf.getNumber(NumberFormat.UInt8LE, 5) === PIN_CHAR_HIGH ? 1 : 0;
-        }
-
-        /**
          * Returns EV3 kernel AnalogOff.InConn value for this port (120=IIC, 119=NXT analog, 122=UART, 126=NONE, -1=unavailable).
          */
         public analogConn(): number {
-            ensureBusBackend(this._port, false);
-            if (!_analogMM) return -1;
-            const conn = _analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + this._port);
-            if (conn === 126 || conn === 118 || conn === 119 || conn === 121 || conn === 122) {
-                releaseClaimedPort(this._port);
+            if (!this._analogChecked) {
+                this._analogChecked = true;
+                this._analogMM = control.mmap("/dev/lms_analog", ANALOG_MMAP_SIZE, 0);
             }
-            return conn;
+            if (!this._analogMM) return -1;
+            return this._analogMM.getNumber(NumberFormat.UInt8LE, ANALOG_OFF_IN_CONN + this._port);
         }
 
         /**
-         * Returns current [SCL,SDA] pin levels as "scl,sda" (e.g. "1,1" connected idle, "1,0" empty, "0,1" SCL stuck low).
-         */
-        public busPins(): string {
-            if (!ensureBusBackend(this._port, false)) return "?,?";
-            if (!_claimedPorts[this._port]) {
-                // Passive read without claiming or altering direction of un-claimed ports
-                this.readBusPins();
-                return `${this._lastScl},${this._lastSda}`;
-            }
-            if (!ensureBusBackend(this._port, true)) return "?,?";
-            this.ensureBufDisabled();
-            this.busyDelay();
-            this.readBusPins();
-            return `${this._lastScl},${this._lastSda}`;
-        }
-
-        /**
-         * Returns bus backend initialization status string for diagnostics ("TST:SAFE" or "NO TST").
+         * Returns FastI2cBus status string for diagnostics ("FAST:100k" or "NO_MEM").
          */
         public tstStatus(): string {
-            ensureBusBackend(this._port, false);
-            return _tstInitMsg;
+            const ok = this._bus.init();
+            const st = this._bus.getStats();
+            return ok && st.hwAvailable ? `FAST:${st.freqKhz}k` : "NO_MEM";
         }
 
         /**
-         * Releases SCL open-drain and waits until STM32 stops clock-stretching (SCL reads HIGH).
+         * Ensures the fast I2C bus is initialized on this port.
          */
-        private waitSclHigh(): boolean {
-            this.writeBusPins(true, this._sdaOut);
-            this.busyDelay();
-            this.readBusPins();
-            if (this._lastScl === 1) return true;
-            for (let i = 0; i < 40; i++) {
-                this.busyDelay();
-                this.readBusPins();
-                if (this._lastScl === 1) return true;
-            }
-            for (let ms = 0; ms < 25; ms++) {
-                pause(1);
-                this.readBusPins();
-                if (this._lastScl === 1) return true;
-            }
-            this._lastStatus = 0xE1; // SCL stretched/stuck LOW
-            return false;
-        }
-
-        private i2cCleanStop(): void {
-            this.writeBusPins(false, true);
-            this.busyDelay();
-            this.writeBusPins(false, false);
-            this.busyDelay();
-            this.writeBusPins(true, false);
-            this.waitSclHigh();
-            this.busyDelay();
-            this.writeBusPins(true, true);
-            this.waitSclHigh();
-            this.busyDelay();
-        }
-
-        private drainSlaveTx(addr7: number): void {
-            if (!this.i2cStart()) {
-                this.i2cCleanStop();
-                return;
-            }
-            const readHdr = ((addr7 & 0x7F) << 1) | 1;
-            for (let bit = 7; bit >= 0; bit--) {
-                const outHigh = ((readHdr >> bit) & 1) !== 0;
-                this.writeBusPins(false, outHigh);
-                this.busyDelay();
-                this.writeBusPins(true, outHigh);
-                this.waitSclHigh();
-                this.busyDelay();
-                this.writeBusPins(false, outHigh);
-            }
-            this.writeBusPins(false, true);
-            this.busyDelay();
-            this.writeBusPins(true, true);
-            const ackScl = this.waitSclHigh();
-            this.busyDelay();
-            const acked = ackScl && this._lastSda === 0;
-            this.writeBusPins(false, true);
-            this.busyDelay();
-
-            if (acked) {
-                for (let b = 0; b < 4; b++) {
-                    for (let bit = 0; bit < 8; bit++) {
-                        this.writeBusPins(false, true);
-                        this.busyDelay();
-                        this.writeBusPins(true, true);
-                        this.waitSclHigh();
-                        this.busyDelay();
-                        this.writeBusPins(false, true);
-                    }
-                    const nack = b === 3;
-                    this.writeBusPins(false, nack);
-                    this.busyDelay();
-                    this.writeBusPins(true, nack);
-                    this.waitSclHigh();
-                    this.busyDelay();
-                    this.writeBusPins(false, nack);
-                    this.busyDelay();
-                }
-            }
-            this.i2cCleanStop();
-        }
-
         public recoverBus(wireAddr: number = -1): boolean {
-            this.wakeDriver(true);
-            if (!_tstReady) return false;
-
-            this.writeBusPins(false, true);
-            this.busyDelay();
-            let cleanHigh = 0;
-            let sclFailCount = 0;
-            for (let i = 0; i < 36; i++) {
-                this.writeBusPins(false, true);
-                this.busyDelay();
-                this.writeBusPins(true, true);
-                const sclHigh = this.waitSclHigh();
-                this.busyDelay();
-                if (!sclHigh) {
-                    sclFailCount++;
-                    if (sclFailCount >= 3) break;
-                } else {
-                    sclFailCount = 0;
-                }
-                if (sclHigh && this._lastSda === 1) {
-                    cleanHigh++;
-                    if (cleanHigh >= 9) break;
-                } else {
-                    cleanHigh = 0;
-                }
-            }
-            this.i2cCleanStop();
-
-            if (this._lastSda === 1) {
-                const targetAddr = (wireAddr < 0 ? this._wireAddress : wireAddr) & 0x7F;
-                this.drainSlaveTx(targetAddr);
-            }
-
-            pause(6);
-            this.writeBusPins(true, true);
-            const finalScl = this.waitSclHigh();
-            this._busSynced = finalScl && this._lastSda === 1;
-            return this._busSynced;
-        }
-
-        private i2cStart(): boolean {
-            this.writeBusPins(true, true);
-            if (!this.waitSclHigh()) {
-                this._busSynced = false;
-                return false;
-            }
-            if (this._lastSda === 0) {
-                this._lastStatus = 0xE2; // SDA LOW at idle (empty port or stuck slave)
-                this._busSynced = false;
-                return false;
-            }
-            // START: SDA falls while SCL is HIGH
-            this.writeBusPins(true, false);
-            this.busyDelay();
-            this.writeBusPins(false, false);
-            this.busyDelay();
-            return true;
-        }
-
-        private i2cStop() {
-            if (this._sclOut) {
-                this.writeBusPins(false, this._sdaOut);
-                this.busyDelay();
-            }
-            this.writeBusPins(false, false);
-            this.busyDelay();
-            if (this.waitSclHigh()) {
-                // STOP: SDA rises while SCL is HIGH
-                this.writeBusPins(true, true);
-                this.busyDelay();
-            } else {
-                this.writeBusPins(true, true, true);
-            }
-        }
-
-        private i2cWriteByte(byte: number): boolean {
-            for (let bit = 7; bit >= 0; bit--) {
-                const sdaHigh = ((byte >> bit) & 1) !== 0;
-                this.writeBusPins(false, sdaHigh);
-                if (bit === 7) {
-                    if (!this.waitSclHigh()) return false;
-                } else {
-                    this.writeBusPins(true, sdaHigh);
-                }
-                this.writeBusPins(false, sdaHigh);
-            }
-            // Release SDA so slave can pull it LOW for ACK
-            this.writeBusPins(false, true);
-            if (!this.waitSclHigh()) return false;
-            const ack = this._lastSda === 0;
-            this.writeBusPins(false, true);
-            return ack;
-        }
-
-        private i2cReadByte(sendAck: boolean, skipDataRead: boolean = false): number {
-            if (!this._sdaOut) {
-                this.writeBusPins(false, true);
-            }
-            let val = 0;
-            for (let bit = 7; bit >= 0; bit--) {
-                if (!skipDataRead || bit === 7) {
-                    if (!this.waitSclHigh()) return -1;
-                    val = (val << 1) | this._lastSda;
-                } else {
-                    this.writeBusPins(true, true);
-                }
-                this.writeBusPins(false, true);
-            }
-            // Send ACK (0) or NACK (1)
-            const ackPinHigh = !sendAck;
-            this.writeBusPins(false, ackPinHigh);
-            if (!this.waitSclHigh()) return -1;
-            this.writeBusPins(false, ackPinHigh);
-            if (sendAck) {
-                this.writeBusPins(false, true);
-            }
-            return val;
+            return this._bus.init();
         }
 
         /**
-         * Open-drain bit-bang I2C transaction over /dev/lms_tst_pin:
-         * - Write phase ends in a real STOP condition so STM32 triggers STOPF -> prepareAnswer().
-         * - Read phase clocks only the requested byte count (2 for 16-bit reads, 4 for 32-bit reads)
-         *   followed by NACK + STOP (verified in STM32 HAL I2C_ITSlaveCplt -> I2C_ITListenCplt).
+         * Returns current bus status / stretch counters for diagnostics.
          */
-        private tstTransaction(addr: number, writeBuf: number[], readLen: number): number[] {
-            if (!ensureBusBackend(this._port, true)) {
-                this._lastIoctlResult = -3;
-                return [];
+        public busPins(): string {
+            if (!this._bus.init()) return "NO_MEM";
+            const st = this._bus.getStats();
+            return `${st.freqKhz}k:${st.okCount}/${st.nackCount}`;
+        }
+
+        private packWrite(bytes: number[]): Buffer {
+            const len = bytes.length;
+            let buf: Buffer;
+            if (len === 1) buf = this._cmd1;
+            else if (len === 2) buf = this._cmd2;
+            else if (len === 3) buf = this._cmd3;
+            else if (len === 4) buf = this._cmd4;
+            else buf = control.createBuffer(len);
+            for (let i = 0; i < len; i++) {
+                buf.setNumber(NumberFormat.UInt8LE, i, bytes[i] & 0xFF);
             }
-            if (!this._busSynced || !this._sclOut || !this._sdaOut) {
-                this.ensureBufDisabled();
+            return buf;
+        }
+
+        /**
+         * Executes an I2C command against STM32 i2cio-firmware via FastI2cBus:
+         * - Write phase ends in a real STOP condition so STM32 triggers STOPF -> prepareAnswer().
+         * - Read phase runs as a separate read transaction (NOT Repeated START) with NACK + STOP.
+         */
+        private fastTransfer(addr: number, writeBuf: Buffer, readBuf: Buffer): boolean {
+            if (!this._bus.init()) {
+                this._lastIoctlResult = -3;
+                this._lastStatus = 0xE0;
+                return false;
             }
 
             const addr7 = addr & 0x7F;
             if (writeBuf && writeBuf.length > 0) {
-                if (!this.i2cStart()) {
-                    this._lastIoctlResult = -4;
-                    return [];
-                }
-                if (!this.i2cWriteByte((addr7 << 1) & 0xFE)) {
-                    this.i2cStop();
-                    if (this._lastStatus < 0xE0) this._lastStatus = 0x10; // NACK_W
+                if (!this._bus.transaction(addr7, writeBuf, null)) {
+                    this._lastStatus = 0x10; // NACK_W
                     this._lastIoctlResult = -1;
-                    return [];
+                    return false;
                 }
-                for (let i = 0; i < writeBuf.length; i++) {
-                    if (!this.i2cWriteByte(writeBuf[i] & 0xFF)) {
-                        this.i2cStop();
-                        if (this._lastStatus < 0xE0) this._lastStatus = 0x11; // NACK_DATA
-                        this._lastIoctlResult = -1;
-                        return [];
-                    }
-                }
-                this.i2cStop();
-                if (readLen <= 0) {
+                if (!readBuf || readBuf.length === 0) {
                     pause(2);
                     this._lastStatus = 0;
                     this._lastIoctlResult = 0;
-                    return [];
+                    return true;
                 }
-                // Brief ioctl read (~37 us) for STM32 main() prepareAnswer() + EnableListen_IT();
-                // if STM32 needs longer (e.g. during ADC calibration), attempt>0 falls back to pause(1).
-                this.readBusPins();
+                // Let STM32 main() run prepareAnswer() + HAL_I2C_EnableListen_IT() after STOPF
+                control.waitMicros(60);
             }
 
-            if (readLen <= 0) return [];
+            if (!readBuf || readBuf.length === 0) {
+                return true;
+            }
 
-            const wireReadLen = Math.min(4, Math.max(1, readLen));
             for (let attempt = 0; attempt < 4; attempt++) {
-                if (!this.i2cStart()) {
-                    this._lastIoctlResult = -4;
-                    return [];
-                }
-                if (!this.i2cWriteByte(((addr7 << 1) & 0xFE) | 1)) {
-                    this.i2cStop();
-                    if (this._lastStatus < 0xE0) this._lastStatus = 0x20; // NACK_R
-                    pause(1);
-                    continue;
-                }
-                const bytes: number[] = [];
-                let ok = true;
-                for (let i = 0; i < wireReadLen; i++) {
-                    const b = this.i2cReadByte(i < wireReadLen - 1, i >= readLen);
-                    if (b < 0) {
-                        ok = false;
-                        break;
+                if (this._bus.transaction(addr7, null, readBuf)) {
+                    this._lastStatus = 0x08;
+                    this._lastIoctlResult = 0;
+                    if (readBuf.length >= 2) {
+                        this._lastBytes = [readBuf[0], readBuf[1]];
                     }
-                    bytes.push(b);
+                    return true;
                 }
-                this.i2cStop();
-                if (!ok) {
-                    this._lastIoctlResult = -2;
-                    return [];
-                }
-                this._lastStatus = 0x08;
-                this._lastIoctlResult = 0;
-                if (bytes.length >= 2) this._lastBytes = [bytes[0], bytes[1]];
-                return bytes.slice(0, Math.min(wireReadLen, readLen));
+                this._lastStatus = 0x20; // NACK_R
+                pause(1);
             }
 
             this._lastIoctlResult = -2;
-            return [];
+            return false;
         }
 
         /**
          * Sends a write-only command ending in a real STOP condition.
          */
         private sendWriteCmd(addr: number, writeBuf: number[]) {
-            this.tstTransaction(addr, writeBuf, 0);
+            this.fastTransfer(addr, this.packWrite(writeBuf), null);
         }
 
         /**
-         * Checks if the received byte array from ANALOG_READ represents an invalid/missing response.
+         * Checks if the 2-byte response from ANALOG_READ represents an invalid/missing response.
          * Does NOT reject [0, 0] since valid bright-white ADC readings can be 0.
          */
-        private isNackBytes(bytes: number[], pin: number): boolean {
-            if (!bytes || bytes.length < 2) return true;
-            if (bytes[0] === 0xFF && bytes[1] === 0xFF) return true;
-            if (bytes[0] > 0x0F) return true;
+        private isNackBytes(msb: number, lsb: number): boolean {
+            if (msb === 0xFF && lsb === 0xFF) return true;
+            if (msb > 0x0F) return true;
             return false;
         }
 
         /**
-         * Checks if the received byte array from DIGITAL_READ (0x08) is valid.
+         * Checks if the 2-byte response from DIGITAL_READ (0x08) is valid.
          * STM32 i2cio-firmware has GPIO_COUNT = 10 (pins 0..9), so upper 6 bits (15..10) are always 0.
          */
-        private isValidDigitalPort(bytes: number[]): boolean {
-            if (!bytes || bytes.length < 2) return false;
-            if ((bytes[0] & 0xFC) !== 0) return false;
-            return true;
+        private isValidDigitalPort(msb: number): boolean {
+            return (msb & 0xFC) === 0;
         }
 
         /**
          * Switches ONLY Octoliner sensor pins 1..8 (0x01FE) to digital Schmitt-trigger input mode
-         * for single-transaction ~5-7 ms reads. Leaves Pin 0 (PWM sensitivity) and Pin 9 (IR LEDs) untouched.
+         * for single-transaction fast reads. Leaves Pin 0 (PWM sensitivity) and Pin 9 (IR LEDs) untouched.
          */
         private ensureDigitalInputMode() {
             if (this._digitalInputReady) return;
@@ -681,28 +296,42 @@ namespace sensors {
         /**
          * Validates a 4-byte CMD_UID response, rejecting zeros and all-0xFF.
          */
-        private isValidUid(bytes: number[]): boolean {
-            if (!bytes || bytes.length !== 4) return false;
-            const allZero = (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0);
-            const allFF = (bytes[0] === 0xFF && bytes[1] === 0xFF && bytes[2] === 0xFF && bytes[3] === 0xFF);
+        private isValidUidBuf(buf: Buffer): boolean {
+            if (!buf || buf.length !== 4) return false;
+            const b0 = buf[0];
+            const b1 = buf[1];
+            const b2 = buf[2];
+            const b3 = buf[3];
+            const allZero = (b0 === 0 && b1 === 0 && b2 === 0 && b3 === 0);
+            const allFF = (b0 === 0xFF && b1 === 0xFF && b2 === 0xFF && b3 === 0xFF);
             return !allZero && !allFF;
         }
 
         /**
-         * Probes a specific 7-bit I2C address via TST_PIN open-drain I2C.
+         * Probes a specific 7-bit I2C address via FastI2cBus.
          * Verifies STM32 i2cio-firmware via CMD_SAY_SLOT ("slot") or two consistent non-zero UID reads.
          */
         private probeWireAddress(addr: number): boolean {
-            const slot = this.tstTransaction(addr, [CMD_SAY_SLOT], 4);
-            if (slot && slot.length === 4 && slot[0] === 115 && slot[1] === 108 && slot[2] === 111 && slot[3] === 116) {
-                return true;
+            this._cmd1[0] = CMD_SAY_SLOT;
+            if (this.fastTransfer(addr, this._cmd1, this._rd4)) {
+                if (this._rd4[0] === 115 && this._rd4[1] === 108 && this._rd4[2] === 111 && this._rd4[3] === 116) {
+                    return true;
+                }
             }
-            const uid1 = this.tstTransaction(addr, [CMD_UID], 4);
-            if (!this.isValidUid(uid1)) return false;
+            this._cmd1[0] = CMD_UID;
+            if (!this.fastTransfer(addr, this._cmd1, this._rd4) || !this.isValidUidBuf(this._rd4)) {
+                return false;
+            }
+            const u0 = this._rd4[0];
+            const u1 = this._rd4[1];
+            const u2 = this._rd4[2];
+            const u3 = this._rd4[3];
             pause(4);
-            const uid2 = this.tstTransaction(addr, [CMD_UID], 4);
-            return this.isValidUid(uid2) &&
-                uid1[0] === uid2[0] && uid1[1] === uid2[1] && uid1[2] === uid2[2] && uid1[3] === uid2[3];
+            this._cmd1[0] = CMD_UID;
+            if (!this.fastTransfer(addr, this._cmd1, this._rd4) || !this.isValidUidBuf(this._rd4)) {
+                return false;
+            }
+            return this._rd4[0] === u0 && this._rd4[1] === u1 && this._rd4[2] === u2 && this._rd4[3] === u3;
         }
 
         /**
@@ -732,7 +361,7 @@ namespace sensors {
         public changeHardwareAddress(newAddr: number, saveToFlash: boolean = true): boolean {
             const target = newAddr & 0x7F;
             if (target < 8 || target > 119) return false;
-            this.wakeDriver(true);
+            this._bus.init();
             const oldAddr = this._wireAddress & 0x7F;
             if (oldAddr === target) {
                 return this.probeWireAddress(target);
@@ -741,14 +370,10 @@ namespace sensors {
             // Ensure STM32 is awake out of while (!recieveMessageFlag) boot ADC calibration loop
             this.sendWriteCmd(oldAddr, [CMD_PWM_FREQ, 0x1F, 0x40]);
             pause(25);
-            ensureBusBackend(this._port, true, true);
-            this.ensureBufDisabled();
 
             // 1. Switch STM32 I2C1 slave address in RAM
             this.sendWriteCmd(oldAddr, [CMD_CHANGE_I2C_ADDR, target]);
             pause(50);
-            ensureBusBackend(this._port, true, true);
-            this.ensureBufDisabled();
 
             // 2. Verify STM32 responds on the new address BEFORE writing flash
             if (!this.probeWireAddress(target)) {
@@ -761,12 +386,8 @@ namespace sensors {
             if (saveToFlash) {
                 this.sendWriteCmd(target, [CMD_SAVE_I2C_ADDR]);
                 pause(100);
-                ensureBusBackend(this._port, true, true);
-                this.ensureBufDisabled();
                 if (!this.probeWireAddress(target)) {
                     pause(50);
-                    ensureBusBackend(this._port, true, true);
-                    this.ensureBufDisabled();
                     if (!this.probeWireAddress(target)) {
                         return false;
                     }
@@ -795,9 +416,6 @@ namespace sensors {
             }
 
             this.configureHardware(this._wireAddress);
-            // Re-suppress d_iic.c after configureHardware()'s 25ms pause in case lms2012 just noticed plug-in
-            ensureBusBackend(this._port, true, true);
-            this.ensureBufDisabled();
 
             // Verify communication with a test read
             if (this.probeWireAddress(this._wireAddress)) {
@@ -814,7 +432,7 @@ namespace sensors {
         private ensureInit() {
             if (this._initialized) return;
 
-            ensureBusBackend(this._port, true, false);
+            this._bus.init();
             const now = control.millis();
             if (this._initAttemptTime !== 0 && (now - this._initAttemptTime) < 300) {
                 return;
@@ -901,7 +519,7 @@ namespace sensors {
         }
 
         /**
-         * Sets the raw address passed to d_iic directly and marks hardware ready for init.
+         * Sets the raw wire address directly and marks hardware for re-init.
          * @param wireAddr address (0 to 255)
          */
         public setWireAddress(wireAddr: number) {
@@ -916,13 +534,10 @@ namespace sensors {
          * Returns the responding address or -1 if none found.
          */
         public quickConnect(forceWake: boolean = true): number {
-            this.wakeDriver(forceWake);
+            if (!this._bus.init()) return -1;
             const cur = this._wireAddress & 0x7F;
             const quickAddrs = [cur, OCTOLINER_EV3_SAFE_ADDR, OCTOLINER_I2C_ADDR, 66];
             for (let pass = 0; pass < 2; pass++) {
-                if (pass === 1) {
-                    if (!this.recoverBus(cur)) break;
-                }
                 for (let i = 0; i < quickAddrs.length; i++) {
                     const wire = quickAddrs[i];
                     let dup = false;
@@ -976,76 +591,57 @@ namespace sensors {
         }
 
         /**
-         * Returns diagnostic string showing wire address, init status, ok/nack counts, and raw bytes.
+         * Returns diagnostic string showing wire address, ok/nack counts, FastI2c duration (us), and raw bytes.
          */
         public debugInfo(): string {
+            const st = this._bus.getStats();
             if (this._initialized) {
-                return `W:${this._wireAddress} ${this._okCount}/${this._nackCount} [${this._lastBytes[0]},${this._lastBytes[1]}]`;
+                return `W:${this._wireAddress} ${this._okCount}/${this._nackCount} ${st.lastDurationUs}us [${this._lastBytes[0]},${this._lastBytes[1]}]`;
             }
             return `W:${this._wireAddress} NO s:${this._lastStatus} r:${this._lastIoctlResult} [${this._lastBytes[0]},${this._lastBytes[1]}]`;
         }
 
         /**
-         * Raw TST_PIN open-drain I2C probe. Pass cmd1 < 0 for 0-argument commands.
-         * Returns "b0,b1,b2,b3" on ACK, or diagnostic code ("BUS_LOW", "SCL_LOW", "NACK_W", "NACK_R", "NO_TST").
+         * Raw FastI2cBus probe. Pass cmd1 < 0 for 0-argument commands.
+         * Returns "b0,b1,b2,b3" on ACK, or diagnostic code ("NACK_W", "NACK_R", "NO_MEM", "ERR").
          */
         public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = true): string {
-            this.wakeDriver(forceWake);
+            if (!this._bus.init()) return "NO_MEM";
             this._lastStatus = 0;
-            const writeBuf = cmd1 < 0 ? [cmd0] : [cmd0, cmd1];
-            let bytes = this.tstTransaction(wireAddr, writeBuf, 4);
-            if ((!bytes || bytes.length < 4) && _tstReady && forceWake) {
-                this.recoverBus(wireAddr);
-                this._lastStatus = 0;
-                bytes = this.tstTransaction(wireAddr, writeBuf, 4);
+            let wrBuf: Buffer;
+            if (cmd1 < 0) {
+                this._cmd1[0] = cmd0 & 0xFF;
+                wrBuf = this._cmd1;
+            } else {
+                this._cmd2[0] = cmd0 & 0xFF;
+                this._cmd2[1] = cmd1 & 0xFF;
+                wrBuf = this._cmd2;
             }
-            if (!bytes || bytes.length < 4) {
-                if (!_tstReady) return "NO_TST";
-                if (this._lastStatus === 0xE1) return "SCL_LOW";
-                if (this._lastStatus === 0xE2) return "BUS_LOW";
+            if (!this.fastTransfer(wireAddr, wrBuf, this._rd4)) {
                 if (this._lastStatus === 0x10) return "NACK_W";
-                if (this._lastStatus === 0x11) return "NACK_D";
                 if (this._lastStatus === 0x20) return "NACK_R";
+                if (this._lastIoctlResult === -3) return "NO_MEM";
                 return "ERR";
             }
-            return `${bytes[0]},${bytes[1]},${bytes[2]},${bytes[3]}`;
+            return `${this._rd4[0]},${this._rd4[1]},${this._rd4[2]},${this._rd4[3]}`;
         }
 
         /**
-         * Returns the last transaction result code (0 = OK, -1 = NACK, -2 = timeout, -4 = bus error).
+         * Returns the last transaction result code (0 = OK, -1 = NACK, -2 = read timeout, -3 = unavailable).
          */
         public lastIoctlResult(): number {
             return this._lastIoctlResult;
         }
 
         /**
-         * Direct hardware initialization attempt using open-drain TST_PIN writes.
+         * Direct hardware initialization attempt via FastI2cBus.
          * If the device ACKs, the red PWM LED lights up!
-         * @param wireAddr 7-bit address (default is current _wireAddress, 42)
+         * @param wireAddr 7-bit address (default is current _wireAddress)
          */
         public testLed(wireAddr: number = -1) {
             const addr = wireAddr < 0 ? this._wireAddress : wireAddr;
-            this.wakeDriver();
+            this._bus.init();
             this.configureHardware(addr);
-        }
-
-        /**
-         * Diagnostic electrical helper: forces EV3 Pin 5 (SCL) continuously LOW or floats it HIGH.
-         */
-        public driveSclLow(enable: boolean) {
-            if (ensureBusBackend(this._port, true)) {
-                this.ensureBufDisabled();
-                this.writeBusPins(!enable, true);
-                return;
-            }
-            const dcm = control.mmap("/dev/lms_dcm", 0, 0);
-            if (!dcm) return;
-            const buf = control.createBuffer(4);
-            for (let i = 0; i < 4; i++) {
-                buf.setNumber(NumberFormat.UInt8LE, i, 0x2D);
-            }
-            buf.setNumber(NumberFormat.UInt8LE, this._port, enable ? 0x30 : 0x66);
-            dcm.write(buf);
         }
 
         /**
@@ -1068,16 +664,19 @@ namespace sensors {
             const ch = channel & 7;
             const pin = PIN_MAP[ch];
 
-            let bytes: number[] = [];
+            this._cmd2[0] = CMD_ANALOG_READ;
+            this._cmd2[1] = pin;
+
+            let valid = false;
             for (let attempt = 0; attempt < 2; attempt++) {
-                bytes = this.tstTransaction(this._wireAddress, [CMD_ANALOG_READ, pin], 2);
-                if (!this.isNackBytes(bytes, pin)) {
+                if (this.fastTransfer(this._wireAddress, this._cmd2, this._rd2) && !this.isNackBytes(this._rd2[0], this._rd2[1])) {
+                    valid = true;
                     break;
                 }
                 pause(1);
             }
 
-            if (this.isNackBytes(bytes, pin)) {
+            if (!valid) {
                 this._nackCount++;
                 this._failCount++;
                 if (this._failCount > 10) {
@@ -1092,7 +691,7 @@ namespace sensors {
             this._okCount++;
             this._failCount = 0;
             // On STM32 GpioExpander::read16Bit sends MSB first, LSB second. ADC is 12-bit (0..4095).
-            const val = (bytes[0] << 8) | bytes[1];
+            const val = (this._rd2[0] << 8) | this._rd2[1];
             const clamped = Math.min(4095, Math.max(0, val));
             this._lastValues[ch] = clamped;
             return clamped;
@@ -1155,24 +754,26 @@ namespace sensors {
         }
 
         /**
-         * Reads all 8 line sensors in a SINGLE hardware I2C transaction (~5-7 ms, ~150+ Hz)
-         * via STM32 CMD_DIGITAL_READ (0x08). Returns 0..255 mask (bit 7 = ch 0 .. bit 0 = ch 7),
+         * Reads all 8 line sensors in a SINGLE hardware I2C transaction via FastI2cBus
+         * and STM32 CMD_DIGITAL_READ (0x08). Returns 0..255 mask (bit 7 = ch 0 .. bit 0 = ch 7),
          * or -1 on I2C failure. Tune black/white switching level via setSensitivity().
          */
         private readFastBitmaskRaw(): number {
             this.ensureInit();
             this.ensureDigitalInputMode();
 
-            let bytes: number[] = [];
+            this._cmd1[0] = CMD_DIGITAL_READ;
+
+            let valid = false;
             for (let attempt = 0; attempt < 2; attempt++) {
-                bytes = this.tstTransaction(this._wireAddress, [CMD_DIGITAL_READ], 2);
-                if (this.isValidDigitalPort(bytes)) {
+                if (this.fastTransfer(this._wireAddress, this._cmd1, this._rd2) && this.isValidDigitalPort(this._rd2[0])) {
+                    valid = true;
                     break;
                 }
                 pause(1);
             }
 
-            if (!this.isValidDigitalPort(bytes)) {
+            if (!valid) {
                 this._nackCount++;
                 this._failCount++;
                 this._digitalInputReady = false;
@@ -1189,7 +790,7 @@ namespace sensors {
 
             this._okCount++;
             this._failCount = 0;
-            const rawPort = ((bytes[0] << 8) | bytes[1]) & 0x03FF;
+            const rawPort = ((this._rd2[0] << 8) | this._rd2[1]) & 0x03FF;
             let mask = 0;
             for (let i = 0; i < 8; i++) {
                 const isBlack = ((rawPort >> PIN_MAP[i]) & 1) !== 0;
@@ -1201,7 +802,7 @@ namespace sensors {
         }
 
         /**
-         * Fast (~6 ms) 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
+         * Fast 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
          * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
          * Adjust the switching threshold with setSensitivity().
          */
@@ -1335,7 +936,7 @@ namespace sensors {
         /**
          * Returns line position relative to sensor center, from -100 (far left) to +100 (far right).
          * 0 means line is directly centered. If line is completely lost, returns the last known side (-100 or +100).
-         * @param mode reading mode: Fast (~6 ms, single digital read) or Analog (~45 ms, smooth weighted 12-bit CoG), eg: OctolinerMode.Fast
+         * @param mode reading mode: Fast (single digital read) or Analog (smooth weighted 12-bit CoG), eg: OctolinerMode.Fast
          */
         //% blockId=octoliner_line_position
         //% block="$this line position $mode"
