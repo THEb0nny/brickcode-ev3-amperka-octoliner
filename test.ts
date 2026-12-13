@@ -1,12 +1,12 @@
-// === OCTOLINER FAST I2C 100/150/200 kHz BENCHMARK & LIVE TEST ===
+// === OCTOLINER FAST I2C 100/115/125 kHz BENCHMARK & LIVE TEST ===
 // Automatically finds Octoliner on Ports 1..4 (without touching LEGO/NXT ports),
-// sweeps 100 / 150 / 200 kHz (measuring Fast Hz, Analog Hz, wire us, NACKs, and ADC uniqueness),
+// sweeps 100 / 115 / 125 kHz (measuring Fast Hz, Analog Hz, wire us, NACKs, and ADC uniqueness),
 // then enters live monitor starting in ANLG mode showing all 8 raw channels.
 // Controls in live monitor:
 // - ENTER: toggle Analog / Fast
-// - RIGHT: cycle I2C frequency (100 / 150 / 200 kHz)
+// - RIGHT: cycle I2C frequency (100 / 115 / 125 kHz)
 // - UP / DOWN: sensitivity +4 / -4
-// - LEFT: re-run 100/150/200 kHz sweep benchmark
+// - LEFT: re-run 100/115/125 kHz sweep benchmark
 
 function formatMask(mask: number): string {
     if (mask < 0) return "--------";
@@ -62,14 +62,14 @@ function fmtTenthsMs(us: number): string {
     return `${whole}.${frac}`;
 }
 
-const SWEEP_FREQS = [100, 150, 200];
+const SWEEP_FREQS = [100, 115, 125];
 
 // Returns the highest tested frequency (kHz) that achieved 0 NACKs (fallback: 100).
 function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): number {
     const bus = sensors.fastI2c(portNum);
     while (true) {
         brick.clearScreen();
-        brick.showString(`BENCH P${portNum} 100/150/200k`, 1);
+        brick.showString(`BENCH P${portNum} 100/115/125k`, 1);
         brick.showString("Sweeping frequencies...", 3);
 
         const lineA: string[] = [];
@@ -335,7 +335,7 @@ while (true) {
         brick.showString(`dt:${fmtTenthsMs(avgUsDisp)}ms ${hzDisp}Hz`, 6);
         brick.showString(`${octo.debugInfo()}`, 9);
         brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%`, 10);
-        brick.showString("R:100/150/200kHz", 11);
+        brick.showString("R:100/115/125kHz", 11);
         brick.showString("OK:Md U/D:Sn L:Bm", 12);
 
         pause(1);
