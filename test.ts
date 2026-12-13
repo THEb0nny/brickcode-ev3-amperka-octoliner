@@ -62,7 +62,6 @@ function fmtTenthsMs(us: number): string {
 }
 
 function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): void {
-    const bus = sensors.internal.fastI2c(portNum);
     while (true) {
         brick.clearScreen();
         brick.showString(`BENCH P${portNum} ${sensor.tstStatus()}`, 1);
@@ -70,12 +69,12 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
 
         // Warm up
         sensor.linePosition(OctolinerMode.Digital);
-        bus.resetStats();
+        sensor.resetStats();
 
         const digiRes = benchOp(1000, () => {
             sensor.linePosition(OctolinerMode.Digital);
         });
-        const wireDigiUs = bus.getStats().lastDurationUs;
+        const wireDigiUs = sensor.getStats().lastDurationUs;
         pause(1);
 
         const maskRes = benchOp(1000, () => {
@@ -120,12 +119,12 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
                 if (chSeen.indexOf(v) < 0) chSeen.push(v);
             }
         }
-        const st = bus.getStats();
+        const st = sensor.getStats();
 
         // Summary screen (hold until ENTER -> Live or LEFT -> Re-run)
         brick.clearScreen();
         brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
-        brick.showString(`STR:${st.stretchTimeouts} rpu:${Math.round(bus.nativeReadsPerUs() * 10)} C++`, 2);
+        brick.showString(`STR:${st.stretchTimeouts} rpu:${Math.round(sensor.nativeReadsPerUs() * 10)} C++`, 2);
         brick.showString(`DIGI:${fmtTenthsMs(digiRes[0])}ms ${digiRes[2]}Hz`, 3);
         brick.showString(` max:${fmtTenthsMs(digiRes[1])}ms w:${wireDigiUs}us`, 4);
         brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 5);
@@ -163,19 +162,18 @@ while (portNum < 0) {
         if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
             brick.showString(`P${pi + 1}:c${conn} LEGO`, row++);
         } else {
-            const bus = sensors.internal.fastI2c(pi + 1);
             const p82 = s.rawProbe(82, 0x00, -1, false);
             const p42 = (p82.indexOf("NACK") >= 0 || p82 === "ERR") ? s.rawProbe(42, 0x00, -1, false) : p82;
             let lbl = p42 === p82 ? p82 : `8:${p82} 4:${p42}`;
             if (conn === 120 && p42 === "NACK_W") {
-                bus.setFrequency(20);
-                const found = bus.scan();
-                bus.setFrequency(100);
+                s.setFrequency(20);
+                const found = s.scan();
+                s.setFrequency(100);
                 lbl = found.length > 0 ? `sc:${found[0]}` : "NACKW sc-";
             }
             brick.showString(`P${pi + 1}:c${conn} ${lbl}`, row++);
             if (row <= 12) {
-                brick.showString(` ${bus.debugPins()}`, row++);
+                brick.showString(` ${s.debugPins()}`, row++);
             }
         }
     }
@@ -187,7 +185,6 @@ while (portNum < 0) {
 }
 
 const octo = getSensorByPort(portNum);
-const liveBus = sensors.internal.fastI2c(portNum);
 runBatchBenchmark(octo, portNum);
 
 let digitalMode = false;
@@ -253,7 +250,7 @@ while (true) {
     if (now - lastDraw >= 200) {
         lastDraw = now;
         const m = octo.lastBitmask();
-        const curKhz = liveBus.getStats().freqKhz;
+        const curKhz = octo.getStats().freqKhz;
         brick.showString(`P${portNum} ${curKhz}k ${digitalMode ? "DIGI" : "ANLG"} S:${sens}`, 1);
         brick.showString(`LINE:[${formatMask(m)}]`, 2);
         brick.showString(`Pos:${pos}  Mask:${m}`, 3);

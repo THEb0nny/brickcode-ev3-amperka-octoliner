@@ -70,8 +70,7 @@ namespace sensors {
     const ANALOG_MMAP_SIZE = 5172;
 
     //% fixedInstances
-    export class OctolinerSensor extends internal.I2cSensor {
-        private readonly _bus: internal.FastI2cBus;
+    export class OctolinerSensor extends internal.FastI2cSensor {
         private _analogMM: MMap;
         private _analogChecked: boolean;
         private _initialized: boolean;
@@ -94,7 +93,7 @@ namespace sensors {
         private _anlgMin: number;
         private _anlgSpread: number;
 
-        // Pre-allocated buffers for zero-allocation FastI2cBus transactions
+        // Pre-allocated buffers for zero-allocation FastI2cSensor transactions
         private readonly _cmd1: Buffer;
         private readonly _cmd2: Buffer;
         private readonly _cmd3: Buffer;
@@ -104,7 +103,6 @@ namespace sensors {
 
         constructor(port: number) {
             super(port);
-            this._bus = sensors.internal.fastI2c(port);
             this._analogMM = null;
             this._analogChecked = false;
             this._initialized = false;
@@ -133,29 +131,6 @@ namespace sensors {
             this._cmd4 = control.createBuffer(4);
             this._rd2 = control.createBuffer(2);
             this._rd4 = control.createBuffer(4);
-
-            // Do NOT call _setMode(0): that invokes setI2cMode() and wakes kernel d_iic!
-            this.realMode = 0;
-            this.mode = 0;
-        }
-
-        _deviceType() {
-            return DAL.DEVICE_TYPE_IIC_UNKNOWN;
-        }
-
-        _activated() {
-            // Keep d_iic inactive when using FastI2cBus
-        }
-
-        /**
-         * Match the 16 null bytes reported by readI2cId() on EV3 for generic I2C devices
-         */
-        _i2cId(): string {
-            let id = "";
-            for (let i = 0; i < 16; i++) {
-                id += String.fromCharCode(0);
-            }
-            return id;
         }
 
         /**
@@ -178,11 +153,11 @@ namespace sensors {
         }
 
         /**
-         * Returns FastI2cBus status string for diagnostics ("FAST:100k" or "NO_MEM").
+         * Returns FastI2cSensor status string for diagnostics ("FAST:100k" or "NO_MEM").
          */
         public tstStatus(): string {
-            const ok = this._bus.init();
-            const st = this._bus.getStats();
+            const ok = this.fastI2cInit();
+            const st = this.getStats();
             return ok && st.hwAvailable ? `FAST:${st.freqKhz}k` : "NO_MEM";
         }
 
@@ -190,15 +165,15 @@ namespace sensors {
          * Ensures the fast I2C bus is initialized on this port.
          */
         public recoverBus(wireAddr: number = -1): boolean {
-            return this._bus.init();
+            return this.fastI2cInit();
         }
 
         /**
          * Returns current bus status / stretch counters for diagnostics.
          */
         public busPins(): string {
-            if (!this._bus.init()) return "NO_MEM";
-            const st = this._bus.getStats();
+            if (!this.fastI2cInit()) return "NO_MEM";
+            const st = this.getStats();
             return `${st.freqKhz}k:${st.okCount}/${st.nackCount}`;
         }
 
@@ -222,7 +197,7 @@ namespace sensors {
          * - Read phase runs as a separate read transaction (NOT Repeated START) with NACK + STOP.
          */
         private fastTransfer(addr: number, writeBuf: Buffer, readBuf: Buffer): boolean {
-            if (!this._bus.init()) {
+            if (!this.fastI2cInit()) {
                 this._lastIoctlResult = -3;
                 this._lastStatus = 0xE0;
                 return false;
@@ -233,7 +208,7 @@ namespace sensors {
             const hasRead = readBuf && readBuf.length > 0;
 
             if (hasWrite && hasRead) {
-                const rc = this._bus.transferStopRead(addr7, writeBuf, readBuf, 60);
+                const rc = this.transferStopRead(addr7, writeBuf, readBuf, 60);
                 if (rc === 0) {
                     this._lastStatus = 0x08;
                     this._lastIoctlResult = 0;
@@ -258,7 +233,7 @@ namespace sensors {
                     } else {
                         pause(1);
                     }
-                    if (this._bus.transaction(addr7, null, readBuf)) {
+                    if (this.transaction(addr7, null, readBuf)) {
                         this._lastStatus = 0x08;
                         this._lastIoctlResult = 0;
                         if (readBuf.length >= 2) {
@@ -273,7 +248,7 @@ namespace sensors {
             }
 
             if (hasWrite) {
-                if (!this._bus.transaction(addr7, writeBuf, null)) {
+                if (!this.transaction(addr7, writeBuf, null)) {
                     this._lastStatus = 0x10; // NACK_W
                     this._lastIoctlResult = -1;
                     return false;
@@ -289,7 +264,7 @@ namespace sensors {
             }
 
             for (let attempt = 0; attempt < 4; attempt++) {
-                if (this._bus.transaction(addr7, null, readBuf)) {
+                if (this.transaction(addr7, null, readBuf)) {
                     this._lastStatus = 0x08;
                     this._lastIoctlResult = 0;
                     if (readBuf.length >= 2) {
@@ -408,7 +383,7 @@ namespace sensors {
         public changeHardwareAddress(newAddr: number, saveToFlash: boolean = true): boolean {
             const target = newAddr & 0x7F;
             if (target < 8 || target > 119) return false;
-            this._bus.init();
+            this.fastI2cInit();
             const oldAddr = this._wireAddress & 0x7F;
             if (oldAddr === target) {
                 return this.probeWireAddress(target);
@@ -481,7 +456,7 @@ namespace sensors {
         private ensureInit() {
             if (this._initialized) return;
 
-            this._bus.init();
+            this.fastI2cInit();
             const now = control.millis();
             if (this._initAttemptTime !== 0 && (now - this._initAttemptTime) < 300) {
                 return;
@@ -591,12 +566,12 @@ namespace sensors {
          * Returns the responding address or -1 if none found.
          */
         public quickConnect(forceWake: boolean = true): number {
-            if (!this._bus.init()) return -1;
+            if (!this.fastI2cInit()) return -1;
             const cur = this._wireAddress & 0x7F;
             const quickAddrs = [cur, OCTOLINER_EV3_SAFE_ADDR, OCTOLINER_I2C_ADDR, 66];
             const freqs = [100, 80, 65, 50, 40, 33, 25, 20, 10];
             for (let fi = 0; fi < freqs.length; fi++) {
-                this._bus.setFrequency(freqs[fi]);
+                this.setFrequency(freqs[fi]);
                 for (let pass = 0; pass < 2; pass++) {
                     for (let i = 0; i < quickAddrs.length; i++) {
                         const wire = quickAddrs[i];
@@ -620,7 +595,7 @@ namespace sensors {
                     }
                 }
             }
-            this._bus.setFrequency(100);
+            this.setFrequency(100);
             return -1;
         }
 
@@ -659,7 +634,7 @@ namespace sensors {
          * Returns diagnostic string showing wire address, ok/nack counts, FastI2c duration (us), and raw bytes.
          */
         public debugInfo(): string {
-            const st = this._bus.getStats();
+            const st = this.getStats();
             if (this._initialized) {
                 return `W:${this._wireAddress} ${this._okCount}/${this._nackCount} ${st.lastDurationUs}us [${this._lastBytes[0]},${this._lastBytes[1]}]`;
             }
@@ -667,11 +642,11 @@ namespace sensors {
         }
 
         /**
-         * Raw FastI2cBus probe. Pass cmd1 < 0 for 0-argument commands.
+         * Raw FastI2cSensor probe. Pass cmd1 < 0 for 0-argument commands.
          * Returns "b0,b1,b2,b3" on ACK, or diagnostic code ("NACK_W", "NACK_R", "NO_MEM", "ERR").
          */
         public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = true): string {
-            if (!this._bus.init()) return "NO_MEM";
+            if (!this.fastI2cInit()) return "NO_MEM";
             this._lastStatus = 0;
             let wrBuf: Buffer;
             if (cmd1 < 0) {
@@ -705,7 +680,7 @@ namespace sensors {
          */
         public testLed(wireAddr: number = -1) {
             const addr = wireAddr < 0 ? this._wireAddress : wireAddr;
-            this._bus.init();
+            this.fastI2cInit();
             this.configureHardware(addr);
         }
 
