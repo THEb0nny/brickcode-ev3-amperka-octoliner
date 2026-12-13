@@ -89,6 +89,10 @@ namespace sensors {
         private _lastValues: number[];
         private _digitalInputReady: boolean;
         private _lastMask: number;
+        private _whiteRef: number;
+        private _blackRef: number;
+        private _anlgMin: number;
+        private _anlgSpread: number;
 
         // Pre-allocated buffers for zero-allocation FastI2cBus transactions
         private readonly _cmd1: Buffer;
@@ -118,6 +122,10 @@ namespace sensors {
             this._lastValues = [-1, -1, -1, -1, -1, -1, -1, -1];
             this._digitalInputReady = false;
             this._lastMask = -1;
+            this._whiteRef = -1;
+            this._blackRef = -1;
+            this._anlgMin = 0;
+            this._anlgSpread = 0;
 
             this._cmd1 = control.createBuffer(1);
             this._cmd2 = control.createBuffer(2);
@@ -448,6 +456,8 @@ namespace sensors {
          */
         private initHardware() {
             this._digitalInputReady = false;
+            this._whiteRef = -1;
+            this._blackRef = -1;
             if (this._wireAddress === OCTOLINER_I2C_ADDR || this._wireAddress === 66) {
                 if (this.changeHardwareAddress(OCTOLINER_EV3_SAFE_ADDR, true)) {
                     control.dmesg(`Octoliner migrated to EV3-safe addr ${this._wireAddress} on port ${this.port()}`);
@@ -501,6 +511,8 @@ namespace sensors {
         public setSensitivity(value: number) {
             this.ensureInit();
             this._sensitivity = Math.max(0, Math.min(255, value));
+            this._whiteRef = -1;
+            this._blackRef = -1;
             // Map 0..255 to 16-bit 0..65535: (val << 8) | val
             const val16 = (this._sensitivity << 8) | this._sensitivity;
             // ANALOG_WRITE command (0x0B): [command, pin(0), msb, lsb]
@@ -525,6 +537,8 @@ namespace sensors {
         //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/set-ir-light
         public setIRLight(on: boolean) {
             this.ensureInit();
+            this._whiteRef = -1;
+            this._blackRef = -1;
             this.sendWriteCmd(this._wireAddress, [on ? CMD_DIGITAL_WRITE_HIGH : CMD_DIGITAL_WRITE_LOW, 0x02, 0x00]);
         }
 
@@ -548,6 +562,8 @@ namespace sensors {
             this._wireAddress = this._address;
             this._initialized = false;
             this._digitalInputReady = false;
+            this._whiteRef = -1;
+            this._blackRef = -1;
         }
 
         /**
@@ -566,6 +582,8 @@ namespace sensors {
             this._address = this._wireAddress;
             this._initialized = false;
             this._digitalInputReady = false;
+            this._whiteRef = -1;
+            this._blackRef = -1;
         }
 
         /**
@@ -868,53 +886,17 @@ namespace sensors {
         }
 
         /**
-         * Returns an 8-bit binary pattern representing the line state (1 = black/line, 0 = white/background).
-         * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
+         * Classifies 8 raw 12-bit analog readings (0..4095) into:
+         *  -1 = no valid channels (_lastMask = -1)
+         *   0 = all white / line lost (_lastMask = 0x00)
+         *   1 = line detected (_lastMask = dynamic binary mask, _anlgMin/_anlgSpread populated)
+         *   2 = all black / intersection or lifted sensor (_lastMask = 0xFF)
+         *
+         * Tracks white/black surface references smoothly during real contrast frames so
+         * uneven white backgrounds (shadow/tilt) and high-spread all-black intersections
+         * are both classified accurately without manual calibration.
          */
-        //% blockId=octoliner_read_bitmask
-        //% block="$this binary pattern"
-        //% weight=60
-        //% subcategory="Amperka"
-        //% group="Line"
-        //% this.fieldEditor="images"
-        //% this.fieldOptions.columns=4
-        //% this.fieldOptions.width=300
-        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/read-bitmask
-        public readBitmask(): number {
-            const vals = this.readAllChannels();
-            let minVal = 4095;
-            let maxVal = 0;
-            let validCount = 0;
-
-            for (let i = 0; i < 8; i++) {
-                if (vals[i] >= 0) {
-                    validCount++;
-                    if (vals[i] < minVal) minVal = vals[i];
-                    if (vals[i] > maxVal) maxVal = vals[i];
-                }
-            }
-
-            if (validCount === 0) {
-                this._lastMask = -1;
-                return 0;
-            }
-
-            // Dynamic threshold midway between minimum and maximum readings
-            const threshold = minVal + ((maxVal - minVal) >> 1);
-            let mask = 0;
-            for (let i = 0; i < 8; i++) {
-                mask = (mask << 1) | (vals[i] > threshold ? 1 : 0);
-            }
-            this._lastMask = mask;
-            return mask;
-        }
-
-        /**
-         * Smooth analog weighted center-of-gravity line position (-100 left .. +100 right)
-         * computed directly from all 8 12-bit ADC channels (0..4095).
-         */
-        private readSmoothAnalogPosition(): number {
-            const vals = this.readAllChannels();
+        private classifyAnalog(vals: number[]): number {
             let minVal = 4095;
             let maxVal = 0;
             let sumVal = 0;
@@ -931,34 +913,101 @@ namespace sensors {
 
             if (validCount === 0) {
                 this._lastMask = -1;
-                return this._lastPosition >= 0 ? 100 : -100;
+                return -1;
             }
 
             const spread = maxVal - minVal;
-            // Require real black/white contrast so surface noise on uniform white/black does not jitter Pos
-            if (spread < 200) {
-                const avg = sumVal / validCount;
-                if (avg >= 2048) {
-                    // All sensors see dark (intersection)
-                    this._lastMask = 0xFF;
-                    this._lastPosition = 0;
-                    return 0;
-                }
-                // All sensors see bright white (line lost)
-                this._lastMask = 0;
-                return this._lastPosition >= 0 ? 100 : -100;
+            const avg = sumVal / validCount;
+
+            const wRef = this._whiteRef >= 0 ? this._whiteRef : 400;
+            const bRef = this._blackRef >= 0 ? this._blackRef : 2800;
+            const refSpan = Math.max(600, bRef - wRef);
+            const refMid = wRef + (refSpan >> 1);
+            const minContrast = Math.max(350, Math.idiv(refSpan, 8));
+
+            // Every sensor is above the white/black midpoint -> all black (intersection / lifted)
+            if (minVal >= refMid) {
+                this._lastMask = 0xFF;
+                return 2;
             }
 
-            // Update binary mask cache (bit 7 = ch 0 far right .. bit 0 = ch 7 far left)
+            // Every sensor is below midpoint and contrast is below noise floor -> all white (line lost)
+            if (maxVal < refMid && spread < minContrast) {
+                this._lastMask = 0;
+                return 0;
+            }
+
+            // General uniform low-contrast surface
+            if (spread < minContrast) {
+                if (avg >= refMid) {
+                    this._lastMask = 0xFF;
+                    return 2;
+                }
+                this._lastMask = 0;
+                return 0;
+            }
+
+            // Real line contrast detected: adapt white/black references smoothly
+            if (spread >= 600 && minVal < refMid) {
+                if (this._whiteRef < 0) {
+                    this._whiteRef = minVal;
+                    this._blackRef = maxVal;
+                } else {
+                    this._whiteRef = Math.round((this._whiteRef * 7 + minVal) / 8);
+                    this._blackRef = Math.round((this._blackRef * 7 + maxVal) / 8);
+                }
+            }
+
+            // Compute dynamic binary mask (bit 7 = ch 0 far right .. bit 0 = ch 7 far left)
             const threshold = minVal + (spread >> 1);
             let mask = 0;
             for (let i = 0; i < 8; i++) {
                 mask = (mask << 1) | (vals[i] > threshold ? 1 : 0);
             }
             this._lastMask = mask;
+            this._anlgMin = minVal;
+            this._anlgSpread = spread;
+            return 1;
+        }
 
-            // Subtract 12.5% deadband above minVal so uneven white background adds zero pull
-            const floor = minVal + (spread >> 3);
+        /**
+         * Returns an 8-bit binary pattern representing the line state (1 = black/line, 0 = white/background).
+         * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
+         */
+        //% blockId=octoliner_read_bitmask
+        //% block="$this binary pattern"
+        //% weight=60
+        //% subcategory="Amperka"
+        //% group="Line"
+        //% this.fieldEditor="images"
+        //% this.fieldOptions.columns=4
+        //% this.fieldOptions.width=300
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/read-bitmask
+        public readBitmask(): number {
+            const vals = this.readAllChannels();
+            const state = this.classifyAnalog(vals);
+            if (state < 0) return 0;
+            return this._lastMask;
+        }
+
+        /**
+         * Smooth analog weighted center-of-gravity line position (-100 left .. +100 right)
+         * computed directly from all 8 12-bit ADC channels (0..4095).
+         */
+        private readSmoothAnalogPosition(): number {
+            const vals = this.readAllChannels();
+            const state = this.classifyAnalog(vals);
+
+            if (state <= 0) {
+                return this._lastPosition >= 0 ? 100 : -100;
+            }
+            if (state === 2) {
+                this._lastPosition = 0;
+                return 0;
+            }
+
+            // Subtract 25% deadband above minVal so uneven white background adds zero pull
+            const floor = this._anlgMin + (this._anlgSpread >> 2);
             let weightedSum = 0;
             let totalWeight = 0;
             // Channel 7 = far left (-3.5 -> -100), channel 0 = far right (+3.5 -> +100)
