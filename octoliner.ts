@@ -234,7 +234,12 @@ namespace sensors {
                     return true;
                 }
                 // Let STM32 main() run prepareAnswer() + HAL_I2C_EnableListen_IT() after STOPF
-                control.waitMicros(60);
+                // Spin on control.micros() instead of control.waitMicros() (nanosleep sleeps 1-2ms on EV3 Linux!)
+                const tStop = control.micros();
+                let spins = 0;
+                while ((control.micros() - tStop) < 60 && spins < 2000) {
+                    spins++;
+                }
             }
 
             if (!readBuf || readBuf.length === 0) {
@@ -537,7 +542,7 @@ namespace sensors {
             if (!this._bus.init()) return -1;
             const cur = this._wireAddress & 0x7F;
             const quickAddrs = [cur, OCTOLINER_EV3_SAFE_ADDR, OCTOLINER_I2C_ADDR, 66];
-            const freqs = [100, 50, 20, 10];
+            const freqs = [100, 80, 65, 50, 40, 33, 25, 20, 10];
             for (let fi = 0; fi < freqs.length; fi++) {
                 this._bus.setFrequency(freqs[fi]);
                 for (let pass = 0; pass < 2; pass++) {

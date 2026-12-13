@@ -95,7 +95,7 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
         // Summary screen (hold until ENTER -> Live or LEFT -> Re-run)
         brick.clearScreen();
         brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
-        brick.showString(`STR:${st.stretchTimeouts} HW:${st.hwAvailable ? 1 : 0}`, 2);
+        brick.showString(`STR:${st.stretchTimeouts} h${st.halfDelayReads} u${Math.round(st.usPerDelayRead * 10)} b${Math.round(st.baseBitUs)}`, 2);
         brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 4);
         brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms wire:${wireFastUs}us`, 5);
         brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 6);
