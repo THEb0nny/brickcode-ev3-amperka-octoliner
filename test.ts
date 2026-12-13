@@ -82,25 +82,56 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
         });
         pause(1);
 
-        const anlgRes = benchOp(150, () => {
+        const anlgIters = 150;
+        const anlgFrames: number[][] = [];
+        const anlgRes = benchOp(anlgIters, () => {
             sensor.linePosition(OctolinerMode.Analog);
+            anlgFrames.push(sensor.lastChannels());
         });
+        let anlgChg = 0;
+        for (let i = 1; i < anlgFrames.length; i++) {
+            const cur = anlgFrames[i];
+            const prev = anlgFrames[i - 1];
+            for (let k = 0; k < 8; k++) {
+                if (cur[k] !== prev[k]) {
+                    anlgChg++;
+                    break;
+                }
+            }
+        }
         pause(1);
 
-        const chRes = benchOp(300, () => {
-            sensor.readChannel(OctolinerChannel.Channel0);
+        const chIters = 300;
+        const chVals: number[] = [];
+        const chRes = benchOp(chIters, () => {
+            chVals.push(sensor.readChannel(OctolinerChannel.Channel0));
         });
+        let chChg = 0;
+        let chMin = 9999;
+        let chMax = -1;
+        const chSeen: number[] = [];
+        for (let i = 0; i < chVals.length; i++) {
+            const v = chVals[i];
+            if (i > 0 && v !== chVals[i - 1]) chChg++;
+            if (v >= 0) {
+                if (v < chMin) chMin = v;
+                if (v > chMax) chMax = v;
+                if (chSeen.indexOf(v) < 0) chSeen.push(v);
+            }
+        }
         const st = bus.getStats();
 
         // Summary screen (hold until ENTER -> Live or LEFT -> Re-run)
         brick.clearScreen();
         brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
         brick.showString(`STR:${st.stretchTimeouts} rpu:${Math.round(bus.nativeReadsPerUs() * 10)} C++`, 2);
-        brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 4);
-        brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms wire:${wireFastUs}us`, 5);
-        brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 6);
-        brick.showString(`ANLG:${fmtTenthsMs(anlgRes[0])}ms ${anlgRes[2]}Hz`, 7);
-        brick.showString(`CH0 :${fmtTenthsMs(chRes[0])}ms ${chRes[2]}Hz`, 8);
+        brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 3);
+        brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms w:${wireFastUs}us`, 4);
+        brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 5);
+        brick.showString(`ANLG:${fmtTenthsMs(anlgRes[0])}ms ${anlgRes[2]}Hz`, 6);
+        brick.showString(`CH0 :${fmtTenthsMs(chRes[0])}ms ${chRes[2]}Hz`, 7);
+        brick.showString(`C0chg:${chChg}/${chIters - 1} uq:${chSeen.length}`, 8);
+        brick.showString(`C0:${chMin}-${chMax} A:${anlgChg}/${anlgIters - 1}`, 9);
         brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%`, 10);
         brick.showString("ENTER:Live  L:Re-run", 12);
 
@@ -161,7 +192,7 @@ while (portNum < 0) {
 const octo = getSensorByPort(portNum);
 runBatchBenchmark(octo, portNum);
 
-let fastMode = true;
+let fastMode = false;
 let sens = octo.sensitivity();
 let enterDownPrev = false;
 let upDownPrev = false;
@@ -171,9 +202,15 @@ let leftDownPrev = false;
 let lastDraw = 0;
 let winStart = control.millis();
 let frames = 0;
+let uniqFrames = 0;
 let hzDisp = 0;
 let dtSumUs = 0;
 let avgUsDisp = 0;
+let uniqDisp = 0;
+let winFramesDisp = 0;
+let uniqPctDisp = 0;
+let prevMask = -1;
+let prevVals: number[] = [-1, -1, -1, -1, -1, -1, -1, -1];
 
 brick.clearScreen();
 
@@ -183,26 +220,58 @@ while (true) {
     dtSumUs += (control.micros() - t0);
     frames++;
 
+    if (fastMode) {
+        const curMask = octo.lastBitmask();
+        if (prevMask >= 0 && curMask !== prevMask) {
+            uniqFrames++;
+        }
+        prevMask = curMask;
+    } else {
+        const curVals = octo.lastChannels();
+        let diff = false;
+        for (let k = 0; k < 8; k++) {
+            if (prevVals[k] >= 0 && curVals[k] !== prevVals[k]) {
+                diff = true;
+            }
+            prevVals[k] = curVals[k];
+        }
+        if (diff) uniqFrames++;
+    }
+
     const now = control.millis();
     if (now - winStart >= 500) {
         const elMs = Math.max(1, now - winStart);
         hzDisp = Math.round((frames * 1000) / elMs);
         avgUsDisp = Math.round(dtSumUs / Math.max(1, frames));
+        uniqDisp = uniqFrames;
+        winFramesDisp = frames;
+        uniqPctDisp = Math.round((uniqFrames * 100) / Math.max(1, frames));
         winStart = now;
         frames = 0;
+        uniqFrames = 0;
         dtSumUs = 0;
     }
 
     if (now - lastDraw >= 200) {
         lastDraw = now;
         const m = octo.lastBitmask();
-        brick.showString(`P${portNum} ${fastMode ? "FAST" : "ANLG"} S:${sens}   `, 1);
-        brick.showString(`LINE:[${formatMask(m)}]`, 3);
-        brick.showString(`Pos:${pos}  Mask:${m}   `, 4);
-        brick.showString(`dt:${fmtTenthsMs(avgUsDisp)}ms ${hzDisp}Hz   `, 6);
-        brick.showString(`${octo.debugInfo()}   `, 8);
+        brick.showString(`P${portNum} ${fastMode ? "FAST" : "ANLG"} S:${sens}    `, 1);
+        brick.showString(`LINE:[${formatMask(m)}]     `, 2);
+        brick.showString(`Pos:${pos}  Mask:${m}      `, 3);
+        if (fastMode) {
+            brick.showString("FAST 1-tx digital     ", 4);
+            brick.showString("(OK -> Analog 8ch)    ", 5);
+            brick.showString(`EdgeChg:${uniqDisp}/${winFramesDisp}     `, 7);
+        } else {
+            const v = octo.lastChannels();
+            brick.showString(`0:${v[0]} ${v[1]} ${v[2]} ${v[3]}      `, 4);
+            brick.showString(`4:${v[4]} ${v[5]} ${v[6]} ${v[7]}      `, 5);
+            brick.showString(`Uniq:${uniqDisp}/${winFramesDisp} (${uniqPctDisp}%)   `, 7);
+        }
+        brick.showString(`dt:${fmtTenthsMs(avgUsDisp)}ms ${hzDisp}Hz      `, 6);
+        brick.showString(`${octo.debugInfo()}   `, 9);
         brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%   `, 10);
-        brick.showString("OK:Mode U/D:Sens L:Bm", 12);
+        brick.showString("OK:Mode U/D:Sens L:Bm ", 12);
 
         pause(1);
 
@@ -211,7 +280,10 @@ while (true) {
             fastMode = !fastMode;
             winStart = control.millis();
             frames = 0;
+            uniqFrames = 0;
             dtSumUs = 0;
+            prevMask = -1;
+            prevVals = [-1, -1, -1, -1, -1, -1, -1, -1];
         }
         enterDownPrev = enterDown;
 
@@ -235,7 +307,10 @@ while (true) {
             brick.clearScreen();
             winStart = control.millis();
             frames = 0;
+            uniqFrames = 0;
             dtSumUs = 0;
+            prevMask = -1;
+            prevVals = [-1, -1, -1, -1, -1, -1, -1, -1];
         }
         leftDownPrev = leftDown;
     }
