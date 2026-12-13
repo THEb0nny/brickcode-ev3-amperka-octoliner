@@ -10,7 +10,7 @@ Effective values are typically in the range `190` to `255`:
 * Use a **lower** sensitivity when the Octoliner is mounted close to the surface.
 * Use a **higher** sensitivity when the Octoliner is mounted higher above the surface.
 
-In `OctolinerMode.Fast`, `setSensitivity` also directly adjusts the black/white switching threshold of the STM32 digital inputs.
+In `OctolinerMode.Digital`, `setSensitivity` also directly adjusts the black/white switching threshold of the STM32 digital inputs.
 
 ## Parameters
 
@@ -23,7 +23,7 @@ Configure sensitivity before starting the line-following loop:
 ```blocks
 sensors.octoliner4.setSensitivity(215)
 forever(function () {
-    brick.showValue("pos", sensors.octoliner4.linePosition(OctolinerMode.Fast), 1)
+    brick.showValue("pos", sensors.octoliner4.linePosition(OctolinerMode.Digital), 1)
 })
 ```
 

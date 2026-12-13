@@ -18,7 +18,7 @@ Communicate with an Octoliner configured at custom address `84`:
 
 ```blocks
 sensors.octoliner4.setAddress(84)
-brick.showValue("pos", sensors.octoliner4.linePosition(OctolinerMode.Fast), 1)
+brick.showValue("pos", sensors.octoliner4.linePosition(OctolinerMode.Digital), 1)
 ```
 
 ## See Also

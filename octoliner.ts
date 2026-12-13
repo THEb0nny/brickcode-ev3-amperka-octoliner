@@ -34,8 +34,8 @@ enum OctolinerEvent {
  * Reading mode for Octoliner line position
  */
 enum OctolinerMode {
-    //% block="fast"
-    Fast = 0,
+    //% block="digital"
+    Digital = 0,
     //% block="analog"
     Analog = 1
 }
@@ -764,7 +764,7 @@ namespace sensors {
 
         /**
          * Returns cached values from the latest readAllChannels() / readBitmask() /
-         * fastBitmask() / linePosition() call without triggering extra I2C reads.
+         * digitalBitmask() / linePosition() call without triggering extra I2C reads.
          */
         public lastChannels(): number[] {
             return this._lastValues.slice();
@@ -823,7 +823,7 @@ namespace sensors {
          * and STM32 CMD_DIGITAL_READ (0x08). Returns 0..255 mask (bit 7 = ch 0 .. bit 0 = ch 7),
          * or -1 on I2C failure. Tune black/white switching level via setSensitivity().
          */
-        private readFastBitmaskRaw(): number {
+        private readDigitalBitmaskRaw(): number {
             this.ensureInit();
             this.ensureDigitalInputMode();
 
@@ -867,21 +867,21 @@ namespace sensors {
         }
 
         /**
-         * Fast 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction.
+         * Digital 8-bit binary pattern read using a single STM32 DIGITAL_READ (0x08) transaction (~0.9 ms).
          * Bit 7 corresponds to channel 0 (far right), bit 0 corresponds to channel 7 (far left).
          * Adjust the switching threshold with setSensitivity().
          */
-        //% blockId=octoliner_fast_bitmask
-        //% block="$this fast binary pattern"
+        //% blockId=octoliner_digital_bitmask
+        //% block="$this digital binary pattern"
         //% weight=55
         //% subcategory="Amperka"
         //% group="Line"
         //% this.fieldEditor="images"
         //% this.fieldOptions.columns=4
         //% this.fieldOptions.width=300
-        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/fast-bitmask
-        public fastBitmask(): number {
-            const mask = this.readFastBitmaskRaw();
+        //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/digital-bitmask
+        public digitalBitmask(): number {
+            const mask = this.readDigitalBitmaskRaw();
             return mask < 0 ? 0 : mask;
         }
 
@@ -1032,23 +1032,23 @@ namespace sensors {
         /**
          * Returns line position relative to sensor center, from -100 (far left) to +100 (far right).
          * 0 means line is directly centered. If line is completely lost, returns the last known side (-100 or +100).
-         * @param mode reading mode: Fast (single digital read) or Analog (smooth weighted 12-bit CoG), eg: OctolinerMode.Fast
+         * @param mode reading mode: Digital (single digital read) or Analog (smooth weighted 12-bit CoG), eg: OctolinerMode.Digital
          */
         //% blockId=octoliner_line_position
         //% block="$this line position $mode"
         //% weight=100
         //% subcategory="Amperka"
         //% group="Line"
-        //% mode.defl=OctolinerMode.Fast
+        //% mode.defl=OctolinerMode.Digital
         //% this.fieldEditor="images"
         //% this.fieldOptions.columns=4
         //% this.fieldOptions.width=300
         //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/line-position
-        public linePosition(mode: OctolinerMode = OctolinerMode.Fast): number {
+        public linePosition(mode: OctolinerMode = OctolinerMode.Digital): number {
             if (mode === OctolinerMode.Analog) {
                 return this.readSmoothAnalogPosition();
             }
-            const mask = this.readFastBitmaskRaw();
+            const mask = this.readDigitalBitmaskRaw();
             return this.positionFromMask(mask);
         }
 

@@ -1,9 +1,9 @@
 // === OCTOLINER FAST I2C BENCHMARK & LIVE TEST ===
 // Automatically finds Octoliner on Ports 1..4 (without touching LEGO/NXT ports),
-// runs a zero-UI 100 kHz benchmark (Fast / Mask / Analog / CH0 + freshness check),
+// runs a zero-UI 100 kHz benchmark (Digital / Mask / Analog / CH0 + freshness check),
 // then enters live monitor starting in ANLG mode showing all 8 raw channels.
 // Controls in live monitor:
-// - ENTER: toggle Analog / Fast
+// - ENTER: toggle Analog / Digital
 // - UP / DOWN: sensitivity +4 / -4
 // - LEFT: re-run batch benchmark
 
@@ -69,17 +69,17 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
         brick.showString("Measuring (no UI)...", 3);
 
         // Warm up
-        sensor.linePosition(OctolinerMode.Fast);
+        sensor.linePosition(OctolinerMode.Digital);
         bus.resetStats();
 
-        const fastRes = benchOp(1000, () => {
-            sensor.linePosition(OctolinerMode.Fast);
+        const digiRes = benchOp(1000, () => {
+            sensor.linePosition(OctolinerMode.Digital);
         });
-        const wireFastUs = bus.getStats().lastDurationUs;
+        const wireDigiUs = bus.getStats().lastDurationUs;
         pause(1);
 
         const maskRes = benchOp(1000, () => {
-            sensor.fastBitmask();
+            sensor.digitalBitmask();
         });
         pause(1);
 
@@ -126,8 +126,8 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
         brick.clearScreen();
         brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
         brick.showString(`STR:${st.stretchTimeouts} rpu:${Math.round(bus.nativeReadsPerUs() * 10)} C++`, 2);
-        brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 3);
-        brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms w:${wireFastUs}us`, 4);
+        brick.showString(`DIGI:${fmtTenthsMs(digiRes[0])}ms ${digiRes[2]}Hz`, 3);
+        brick.showString(` max:${fmtTenthsMs(digiRes[1])}ms w:${wireDigiUs}us`, 4);
         brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 5);
         brick.showString(`ANLG:${fmtTenthsMs(anlgRes[0])}ms ${anlgRes[2]}Hz`, 6);
         brick.showString(`CH0 :${fmtTenthsMs(chRes[0])}ms ${chRes[2]}Hz`, 7);
@@ -190,7 +190,7 @@ const octo = getSensorByPort(portNum);
 const liveBus = sensors.fastI2c(portNum);
 runBatchBenchmark(octo, portNum);
 
-let fastMode = false;
+let digitalMode = false;
 let sens = octo.sensitivity();
 let enterDownPrev = false;
 let upDownPrev = false;
@@ -214,11 +214,11 @@ brick.clearScreen();
 
 while (true) {
     const t0 = control.micros();
-    const pos = octo.linePosition(fastMode ? OctolinerMode.Fast : OctolinerMode.Analog);
+    const pos = octo.linePosition(digitalMode ? OctolinerMode.Digital : OctolinerMode.Analog);
     dtSumUs += (control.micros() - t0);
     frames++;
 
-    if (fastMode) {
+    if (digitalMode) {
         const curMask = octo.lastBitmask();
         if (prevMask >= 0 && curMask !== prevMask) {
             uniqFrames++;
@@ -254,11 +254,11 @@ while (true) {
         lastDraw = now;
         const m = octo.lastBitmask();
         const curKhz = liveBus.getStats().freqKhz;
-        brick.showString(`P${portNum} ${curKhz}k ${fastMode ? "FAST" : "ANLG"} S:${sens}`, 1);
+        brick.showString(`P${portNum} ${curKhz}k ${digitalMode ? "DIGI" : "ANLG"} S:${sens}`, 1);
         brick.showString(`LINE:[${formatMask(m)}]`, 2);
         brick.showString(`Pos:${pos}  Mask:${m}`, 3);
-        if (fastMode) {
-            brick.showString("FAST 1-tx digital", 4);
+        if (digitalMode) {
+            brick.showString("DIGI 1-tx digital", 4);
             brick.showString("(OK -> Analog 8ch)", 5);
             brick.showString(`EdgeChg:${uniqDisp}/${winFramesDisp}`, 7);
         } else {
@@ -276,7 +276,7 @@ while (true) {
 
         const enterDown = brick.buttonEnter.isPressed();
         if (enterDown && !enterDownPrev) {
-            fastMode = !fastMode;
+            digitalMode = !digitalMode;
             winStart = control.millis();
             frames = 0;
             uniqFrames = 0;

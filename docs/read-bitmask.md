@@ -25,7 +25,7 @@ forever(function () {
 
 ## See Also
 
-[fastBitmask](github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/fast-bitmask),
+[digitalBitmask](github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/digital-bitmask),
 [linePosition](github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/line-position)
 
 ```package
