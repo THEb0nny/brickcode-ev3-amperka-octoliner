@@ -71,7 +71,7 @@ namespace sensors {
 
     //% fixedInstances
     export class OctolinerSensor extends internal.I2cSensor {
-        private readonly _bus: FastI2cBus;
+        private readonly _bus: internal.FastI2cBus;
         private _analogMM: MMap;
         private _analogChecked: boolean;
         private _initialized: boolean;
@@ -104,7 +104,7 @@ namespace sensors {
 
         constructor(port: number) {
             super(port);
-            this._bus = sensors.fastI2c(port);
+            this._bus = sensors.internal.fastI2c(port);
             this._analogMM = null;
             this._analogChecked = false;
             this._initialized = false;

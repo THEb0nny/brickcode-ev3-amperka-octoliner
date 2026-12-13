@@ -62,7 +62,7 @@ function fmtTenthsMs(us: number): string {
 }
 
 function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): void {
-    const bus = sensors.fastI2c(portNum);
+    const bus = sensors.internal.fastI2c(portNum);
     while (true) {
         brick.clearScreen();
         brick.showString(`BENCH P${portNum} ${sensor.tstStatus()}`, 1);
@@ -163,7 +163,7 @@ while (portNum < 0) {
         if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
             brick.showString(`P${pi + 1}:c${conn} LEGO`, row++);
         } else {
-            const bus = sensors.fastI2c(pi + 1);
+            const bus = sensors.internal.fastI2c(pi + 1);
             const p82 = s.rawProbe(82, 0x00, -1, false);
             const p42 = (p82.indexOf("NACK") >= 0 || p82 === "ERR") ? s.rawProbe(42, 0x00, -1, false) : p82;
             let lbl = p42 === p82 ? p82 : `8:${p82} 4:${p42}`;
@@ -187,7 +187,7 @@ while (portNum < 0) {
 }
 
 const octo = getSensorByPort(portNum);
-const liveBus = sensors.fastI2c(portNum);
+const liveBus = sensors.internal.fastI2c(portNum);
 runBatchBenchmark(octo, portNum);
 
 let digitalMode = false;
