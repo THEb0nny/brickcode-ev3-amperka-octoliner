@@ -71,23 +71,23 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
         sensor.linePosition(OctolinerMode.Fast);
         bus.resetStats();
 
-        const fastRes = benchOp(500, () => {
+        const fastRes = benchOp(1000, () => {
             sensor.linePosition(OctolinerMode.Fast);
         });
         const wireFastUs = bus.getStats().lastDurationUs;
         pause(1);
 
-        const maskRes = benchOp(500, () => {
+        const maskRes = benchOp(1000, () => {
             sensor.fastBitmask();
         });
         pause(1);
 
-        const anlgRes = benchOp(100, () => {
+        const anlgRes = benchOp(150, () => {
             sensor.linePosition(OctolinerMode.Analog);
         });
         pause(1);
 
-        const chRes = benchOp(200, () => {
+        const chRes = benchOp(300, () => {
             sensor.readChannel(OctolinerChannel.Channel0);
         });
         const st = bus.getStats();
@@ -95,7 +95,7 @@ function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): vo
         // Summary screen (hold until ENTER -> Live or LEFT -> Re-run)
         brick.clearScreen();
         brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
-        brick.showString(`STR:${st.stretchTimeouts} h${st.halfDelayReads} u${Math.round(st.usPerDelayRead * 10)} b${Math.round(st.baseBitUs)}`, 2);
+        brick.showString(`STR:${st.stretchTimeouts} rpu:${Math.round(bus.nativeReadsPerUs() * 10)} C++`, 2);
         brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 4);
         brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms wire:${wireFastUs}us`, 5);
         brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 6);

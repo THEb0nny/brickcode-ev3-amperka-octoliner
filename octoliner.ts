@@ -221,28 +221,62 @@ namespace sensors {
             }
 
             const addr7 = addr & 0x7F;
-            if (writeBuf && writeBuf.length > 0) {
+            const hasWrite = writeBuf && writeBuf.length > 0;
+            const hasRead = readBuf && readBuf.length > 0;
+
+            if (hasWrite && hasRead) {
+                const rc = this._bus.transferStopRead(addr7, writeBuf, readBuf, 60);
+                if (rc === 0) {
+                    this._lastStatus = 0x08;
+                    this._lastIoctlResult = 0;
+                    if (readBuf.length >= 2) {
+                        this._lastBytes = [readBuf[0], readBuf[1]];
+                    }
+                    return true;
+                }
+                if (rc !== -5) {
+                    this._lastStatus = 0x10; // NACK_W / bus error
+                    this._lastIoctlResult = -1;
+                    return false;
+                }
+                // Write phase succeeded; STM32 still preparing answer -> retry read phase
+                for (let attempt = 0; attempt < 4; attempt++) {
+                    if (attempt < 3) {
+                        const tStop = control.micros();
+                        let spins = 0;
+                        while ((control.micros() - tStop) < 80 && spins < 2000) {
+                            spins++;
+                        }
+                    } else {
+                        pause(1);
+                    }
+                    if (this._bus.transaction(addr7, null, readBuf)) {
+                        this._lastStatus = 0x08;
+                        this._lastIoctlResult = 0;
+                        if (readBuf.length >= 2) {
+                            this._lastBytes = [readBuf[0], readBuf[1]];
+                        }
+                        return true;
+                    }
+                }
+                this._lastStatus = 0x20; // NACK_R
+                this._lastIoctlResult = -2;
+                return false;
+            }
+
+            if (hasWrite) {
                 if (!this._bus.transaction(addr7, writeBuf, null)) {
                     this._lastStatus = 0x10; // NACK_W
                     this._lastIoctlResult = -1;
                     return false;
                 }
-                if (!readBuf || readBuf.length === 0) {
-                    pause(2);
-                    this._lastStatus = 0;
-                    this._lastIoctlResult = 0;
-                    return true;
-                }
-                // Let STM32 main() run prepareAnswer() + HAL_I2C_EnableListen_IT() after STOPF
-                // Spin on control.micros() instead of control.waitMicros() (nanosleep sleeps 1-2ms on EV3 Linux!)
-                const tStop = control.micros();
-                let spins = 0;
-                while ((control.micros() - tStop) < 60 && spins < 2000) {
-                    spins++;
-                }
+                pause(2);
+                this._lastStatus = 0;
+                this._lastIoctlResult = 0;
+                return true;
             }
 
-            if (!readBuf || readBuf.length === 0) {
+            if (!hasRead) {
                 return true;
             }
 
