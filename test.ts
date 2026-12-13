@@ -1,12 +1,11 @@
-// === OCTOLINER FAST I2C 100/115/125 kHz BENCHMARK & LIVE TEST ===
+// === OCTOLINER FAST I2C BENCHMARK & LIVE TEST ===
 // Automatically finds Octoliner on Ports 1..4 (without touching LEGO/NXT ports),
-// sweeps 100 / 115 / 125 kHz (measuring Fast Hz, Analog Hz, wire us, NACKs, and ADC uniqueness),
+// runs a zero-UI 100 kHz benchmark (Fast / Mask / Analog / CH0 + freshness check),
 // then enters live monitor starting in ANLG mode showing all 8 raw channels.
 // Controls in live monitor:
 // - ENTER: toggle Analog / Fast
-// - RIGHT: cycle I2C frequency (100 / 115 / 125 kHz)
 // - UP / DOWN: sensitivity +4 / -4
-// - LEFT: re-run 100/115/125 kHz sweep benchmark
+// - LEFT: re-run batch benchmark
 
 function formatMask(mask: number): string {
     if (mask < 0) return "--------";
@@ -62,142 +61,85 @@ function fmtTenthsMs(us: number): string {
     return `${whole}.${frac}`;
 }
 
-const SWEEP_FREQS = [100, 115, 125];
-
-// Returns the highest tested frequency (kHz) that achieved 0 NACKs (fallback: 100).
-function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): number {
+function runBatchBenchmark(sensor: sensors.OctolinerSensor, portNum: number): void {
     const bus = sensors.fastI2c(portNum);
     while (true) {
         brick.clearScreen();
-        brick.showString(`BENCH P${portNum} 100/115/125k`, 1);
-        brick.showString("Sweeping frequencies...", 3);
+        brick.showString(`BENCH P${portNum} ${sensor.tstStatus()}`, 1);
+        brick.showString("Measuring (no UI)...", 3);
 
-        const lineA: string[] = [];
-        const lineB: string[] = [];
-        let bestFreq = 100;
-        let bestAnlgChg = 0;
-        let bestAnlgDen = 99;
-        let bestChChg = 0;
-        let bestChDen = 199;
-        let bestChUq = 0;
-        let bestChMin = 0;
-        let bestChMax = 0;
+        // Warm up
+        sensor.linePosition(OctolinerMode.Fast);
+        bus.resetStats();
 
-        for (let fi = 0; fi < SWEEP_FREQS.length; fi++) {
-            const f = SWEEP_FREQS[fi];
-            brick.showString(`Testing ${f} kHz...     `, 5);
-            bus.setFrequency(f);
-            pause(2);
-            bus.resetStats();
+        const fastRes = benchOp(1000, () => {
+            sensor.linePosition(OctolinerMode.Fast);
+        });
+        const wireFastUs = bus.getStats().lastDurationUs;
+        pause(1);
 
-            // Quick probe: 10 fast reads to verify bus stability at this frequency
-            let probeFail = false;
-            for (let p = 0; p < 10; p++) {
-                sensor.linePosition(OctolinerMode.Fast);
-                const pst = bus.getStats();
-                if (pst.nackCount > 2 || pst.freqKhz !== f) {
-                    probeFail = true;
+        const maskRes = benchOp(1000, () => {
+            sensor.fastBitmask();
+        });
+        pause(1);
+
+        const anlgIters = 150;
+        const anlgFrames: number[][] = [];
+        const anlgRes = benchOp(anlgIters, () => {
+            sensor.linePosition(OctolinerMode.Analog);
+            anlgFrames.push(sensor.lastChannels());
+        });
+        let anlgChg = 0;
+        for (let i = 1; i < anlgFrames.length; i++) {
+            const cur = anlgFrames[i];
+            const prev = anlgFrames[i - 1];
+            for (let k = 0; k < 8; k++) {
+                if (cur[k] !== prev[k]) {
+                    anlgChg++;
                     break;
                 }
             }
+        }
+        pause(1);
 
-            if (probeFail) {
-                const pst = bus.getStats();
-                lineA.push(`${f}k FAIL (drop:${pst.freqKhz}k)`);
-                lineB.push(`  OK:${pst.okCount} N:${pst.nackCount} ST:${pst.stretchTimeouts}`);
-                // Re-stabilize at 100 kHz before next step
-                bus.setFrequency(100);
-                pause(5);
-                continue;
-            }
-
-            bus.resetStats();
-            const fastRes = benchOp(500, () => {
-                sensor.linePosition(OctolinerMode.Fast);
-            });
-            const wireFastUs = bus.getStats().lastDurationUs;
-            pause(1);
-
-            const anlgIters = 100;
-            const anlgFrames: number[][] = [];
-            const anlgRes = benchOp(anlgIters, () => {
-                sensor.linePosition(OctolinerMode.Analog);
-                anlgFrames.push(sensor.lastChannels());
-            });
-            let anlgChg = 0;
-            for (let i = 1; i < anlgFrames.length; i++) {
-                const cur = anlgFrames[i];
-                const prev = anlgFrames[i - 1];
-                for (let k = 0; k < 8; k++) {
-                    if (cur[k] !== prev[k]) {
-                        anlgChg++;
-                        break;
-                    }
-                }
-            }
-            pause(1);
-
-            const chIters = 200;
-            const chVals: number[] = [];
-            benchOp(chIters, () => {
-                chVals.push(sensor.readChannel(OctolinerChannel.Channel0));
-            });
-            let chChg = 0;
-            let chMin = 9999;
-            let chMax = -1;
-            const chSeen: number[] = [];
-            for (let i = 0; i < chVals.length; i++) {
-                const v = chVals[i];
-                if (i > 0 && v !== chVals[i - 1]) chChg++;
-                if (v >= 0) {
-                    if (v < chMin) chMin = v;
-                    if (v > chMax) chMax = v;
-                    if (chSeen.indexOf(v) < 0) chSeen.push(v);
-                }
-            }
-
-            const st = bus.getStats();
-            const dropped = st.freqKhz !== f;
-            if (dropped) {
-                lineA.push(`${f}k DROP->${st.freqKhz}k`);
-            } else {
-                lineA.push(`${f}k F:${fastRes[2]}Hz A:${anlgRes[2]}Hz`);
-            }
-            lineB.push(`  w:${wireFastUs}us N:${st.nackCount} ST:${st.stretchTimeouts}`);
-
-            if (!dropped && st.nackCount === 0) {
-                bestFreq = f;
-                bestAnlgChg = anlgChg;
-                bestAnlgDen = anlgIters - 1;
-                bestChChg = chChg;
-                bestChDen = chIters - 1;
-                bestChUq = chSeen.length;
-                bestChMin = chMin;
-                bestChMax = chMax;
+        const chIters = 300;
+        const chVals: number[] = [];
+        const chRes = benchOp(chIters, () => {
+            chVals.push(sensor.readChannel(OctolinerChannel.Channel0));
+        });
+        let chChg = 0;
+        let chMin = 9999;
+        let chMax = -1;
+        const chSeen: number[] = [];
+        for (let i = 0; i < chVals.length; i++) {
+            const v = chVals[i];
+            if (i > 0 && v !== chVals[i - 1]) chChg++;
+            if (v >= 0) {
+                if (v < chMin) chMin = v;
+                if (v > chMax) chMax = v;
+                if (chSeen.indexOf(v) < 0) chSeen.push(v);
             }
         }
-
-        // Apply fastest clean frequency for live monitor
-        bus.setFrequency(bestFreq);
+        const st = bus.getStats();
 
         // Summary screen (hold until ENTER -> Live or LEFT -> Re-run)
         brick.clearScreen();
-        brick.showString(`P${portNum} SWEEP rpu:${Math.round(bus.nativeReadsPerUs() * 10)} C++`, 1);
-        brick.showString(lineA[0], 2);
-        brick.showString(lineB[0], 3);
-        brick.showString(lineA[1], 4);
-        brick.showString(lineB[1], 5);
-        brick.showString(lineA[2], 6);
-        brick.showString(lineB[2], 7);
-        brick.showString(`C0chg:${bestChChg}/${bestChDen} uq:${bestChUq}`, 8);
-        brick.showString(`C0:${bestChMin}-${bestChMax} A:${bestAnlgChg}/${bestAnlgDen}`, 9);
-        brick.showString(`Live:${bestFreq}k  Batt:${brick.batteryInfo(BatteryProperty.Level)}%`, 10);
+        brick.showString(`P${portNum} ${st.freqKhz}k OK:${st.okCount} N:${st.nackCount}`, 1);
+        brick.showString(`STR:${st.stretchTimeouts} rpu:${Math.round(bus.nativeReadsPerUs() * 10)} C++`, 2);
+        brick.showString(`FAST:${fmtTenthsMs(fastRes[0])}ms ${fastRes[2]}Hz`, 3);
+        brick.showString(` max:${fmtTenthsMs(fastRes[1])}ms w:${wireFastUs}us`, 4);
+        brick.showString(`MASK:${fmtTenthsMs(maskRes[0])}ms ${maskRes[2]}Hz`, 5);
+        brick.showString(`ANLG:${fmtTenthsMs(anlgRes[0])}ms ${anlgRes[2]}Hz`, 6);
+        brick.showString(`CH0 :${fmtTenthsMs(chRes[0])}ms ${chRes[2]}Hz`, 7);
+        brick.showString(`C0chg:${chChg}/${chIters - 1} uq:${chSeen.length}`, 8);
+        brick.showString(`C0:${chMin}-${chMax} A:${anlgChg}/${anlgIters - 1}`, 9);
+        brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%`, 10);
         brick.showString("ENTER:Live  L:Re-run", 12);
 
         while (true) {
             if (brick.buttonEnter.isPressed()) {
                 while (brick.buttonEnter.isPressed()) pause(10);
-                return bestFreq;
+                return;
             }
             if (brick.buttonLeft.isPressed()) {
                 while (brick.buttonLeft.isPressed()) pause(10);
@@ -219,7 +161,7 @@ while (portNum < 0) {
         const s = allSensors[pi];
         const conn = s.analogConn();
         if (conn === 118 || conn === 119 || conn === 121 || conn === 122) {
-            brick.showString(`P${pi + 1}:c${conn} LEGO            `, row++);
+            brick.showString(`P${pi + 1}:c${conn} LEGO`, row++);
         } else {
             const bus = sensors.fastI2c(pi + 1);
             const p82 = s.rawProbe(82, 0x00, -1, false);
@@ -231,18 +173,14 @@ while (portNum < 0) {
                 bus.setFrequency(100);
                 lbl = found.length > 0 ? `sc:${found[0]}` : "NACKW sc-";
             }
-            brick.showString(`P${pi + 1}:c${conn} ${lbl}    `, row++);
+            brick.showString(`P${pi + 1}:c${conn} ${lbl}`, row++);
             if (row <= 12) {
-                brick.showString(` ${bus.debugPins()}       `, row++);
+                brick.showString(` ${bus.debugPins()}`, row++);
             }
         }
     }
-    if (row <= 12) {
-        const st = sensors.fastI2c(4).getStats();
-        brick.showString(`H:${st.hwAvailable ? 1 : 0} hd:${st.halfDelayReads} b:${Math.round(st.baseBitUs)}  `, row++);
-    }
     while (row <= 12) {
-        brick.showString("                      ", row++);
+        brick.showString("", row++);
     }
     pause(300);
     portNum = findOctolinerPort();
@@ -250,9 +188,7 @@ while (portNum < 0) {
 
 const octo = getSensorByPort(portNum);
 const liveBus = sensors.fastI2c(portNum);
-let liveFreq = runBatchBenchmark(octo, portNum);
-let freqIdx = SWEEP_FREQS.indexOf(liveFreq);
-if (freqIdx < 0) freqIdx = 0;
+runBatchBenchmark(octo, portNum);
 
 let fastMode = false;
 let sens = octo.sensitivity();
@@ -260,7 +196,6 @@ let enterDownPrev = false;
 let upDownPrev = false;
 let downDownPrev = false;
 let leftDownPrev = false;
-let rightDownPrev = false;
 
 let lastDraw = 0;
 let winStart = control.millis();
@@ -335,8 +270,7 @@ while (true) {
         brick.showString(`dt:${fmtTenthsMs(avgUsDisp)}ms ${hzDisp}Hz`, 6);
         brick.showString(`${octo.debugInfo()}`, 9);
         brick.showString(`Batt:${brick.batteryInfo(BatteryProperty.Level)}%`, 10);
-        brick.showString("R:100/115/125kHz", 11);
-        brick.showString("OK:Md U/D:Sn L:Bm", 12);
+        brick.showString("OK:Mode U/D:Sens L:Bm", 12);
 
         pause(1);
 
@@ -351,20 +285,6 @@ while (true) {
             prevVals = [-1, -1, -1, -1, -1, -1, -1, -1];
         }
         enterDownPrev = enterDown;
-
-        const rightDown = brick.buttonRight.isPressed();
-        if (rightDown && !rightDownPrev) {
-            freqIdx = (freqIdx + 1) % SWEEP_FREQS.length;
-            liveFreq = SWEEP_FREQS[freqIdx];
-            liveBus.setFrequency(liveFreq);
-            winStart = control.millis();
-            frames = 0;
-            uniqFrames = 0;
-            dtSumUs = 0;
-            prevMask = -1;
-            prevVals = [-1, -1, -1, -1, -1, -1, -1, -1];
-        }
-        rightDownPrev = rightDown;
 
         const upDown = brick.buttonUp.isPressed();
         if (upDown && !upDownPrev) {
@@ -382,9 +302,7 @@ while (true) {
 
         const leftDown = brick.buttonLeft.isPressed();
         if (leftDown && !leftDownPrev) {
-            liveFreq = runBatchBenchmark(octo, portNum);
-            freqIdx = SWEEP_FREQS.indexOf(liveFreq);
-            if (freqIdx < 0) freqIdx = 0;
+            runBatchBenchmark(octo, portNum);
             brick.clearScreen();
             winStart = control.millis();
             frames = 0;

@@ -6,7 +6,7 @@ Read an 8-bit binary pattern representing the line under the Octoliner using all
 sensors.octoliner4.readBitmask()
 ```
 
-Reads all 8 12-bit ADC channels (`~45 ms`), computes the midpoint threshold `(min + max) / 2`, and encodes each sensor as `1` (black/line) or `0` (white/background). Bit `7` corresponds to channel `0` (far right) and bit `0` corresponds to channel `7` (far left).
+Reads all 8 12-bit ADC channels (`~8 ms` / `~125 Hz`), computes the midpoint threshold `(min + max) / 2`, and encodes each sensor as `1` (black/line) or `0` (white/background). Bit `7` corresponds to channel `0` (far right) and bit `0` corresponds to channel `7` (far left).
 
 ## Returns
 

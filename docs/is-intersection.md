@@ -6,7 +6,7 @@ Check whether all 8 Octoliner sensors detect black (an intersection or cross lin
 sensors.octoliner4.isIntersection()
 ```
 
-Reads all 8 analog channels (`~45 ms`) and returns `true` when the 8-bit line mask equals `255` (`0xFF`).
+Reads all 8 analog channels (`~8 ms` / `~125 Hz`) and returns `true` when the 8-bit line mask equals `255` (`0xFF`).
 
 ## Returns
 

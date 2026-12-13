@@ -6,7 +6,7 @@ Check whether at least one of the 8 Octoliner sensors detects a dark line.
 sensors.octoliner4.isOnLine()
 ```
 
-Reads all 8 analog channels (`~45 ms`) and checks if the resulting binary mask is non-zero.
+Reads all 8 analog channels (`~8 ms` / `~125 Hz`) and checks if the resulting binary mask is non-zero.
 
 ## Returns
 

@@ -1,6 +1,6 @@
 # fastBitmask
 
-Read the 8-bit binary line pattern in a single hardware I²C transaction (`~6 ms` / `~155 Hz`).
+Read the 8-bit binary line pattern in a single hardware I²C transaction (`~0.9 ms` / `~1100 Hz`).
 
 ```sig
 sensors.octoliner4.fastBitmask()

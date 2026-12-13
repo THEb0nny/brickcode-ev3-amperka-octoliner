@@ -5,9 +5,9 @@ An extension for **BrickCode (MakeCode) for LEGO® MINDSTORMS® EV3** adding sup
 ## Features
 
 - **Two line-position reading modes** in a single `linePosition(mode)` block:
-  - **`OctolinerMode.Fast` (default)** — **`~6 ms` (~155 Hz)**: reads all 8 sensors in a single hardware I²C transaction (`CMD_DIGITAL_READ`), 15 discrete steps from `-100` to `+100`. Ideal for high-speed PID line following.
-  - **`OctolinerMode.Analog`** — **`~45 ms` (~22 Hz)**: reads all 8 12-bit ADC channels (`0..4095`) and computes a continuous weighted center of gravity with 1-unit resolution and automatic contrast/lighting adaptation.
-- **Full compatibility with other EV3/NXT sensors and motors:** communicates via per-port `/dev/lms_tst_pin` without enabling global `TestMode`, so connected NXT sensors (including NXT Light Sensors), EV3 sensors, motor encoders, and battery monitoring continue working normally.
+  - **`OctolinerMode.Fast` (default)** — **`~1 ms` (~1000 Hz)**: reads all 8 sensors in a single hardware I²C transaction (`CMD_DIGITAL_READ`), 15 discrete steps from `-100` to `+100`. Ideal for high-speed PID line following.
+  - **`OctolinerMode.Analog`** — **`~8 ms` (~125 Hz)**: reads all 8 12-bit ADC channels (`0..4095`) and computes a continuous weighted center of gravity with 1-unit resolution and automatic contrast/lighting adaptation.
+- **High-speed 100 kHz I²C with full EV3/NXT compatibility:** communicates through BrickCode EV3's native **`FastI2cBus`** (100 kHz with automatic step-down for longer cables) on the sensor's port only, so other connected NXT sensors (including NXT Light Sensors), EV3 sensors, motor encoders, and battery monitoring continue working normally.
 - **Supports both Octoliner v1 and v2 (`AMP-B133`):** both revisions share the same `STM32F030F4P6` MCU, `i2cio-firmware`, sensor pin mapping, and I²C protocol.
 - **Automatic protection against EV3 I²C lockups:** on first connection, the extension automatically migrates the sensor once from factory 7-bit I²C address `42` (`0x2A`) to EV3-safe address **`82` (`0x52`)** and saves it to STM32 flash. After migration, the sensor starts reliably across EV3 reboots, menu exits, and `PortView` without replugging.
 
@@ -76,12 +76,12 @@ Sensors are available on all 4 EV3 input ports as `sensors.octoliner1`, `sensors
 
 | Group | Block | TypeScript | Output / Speed | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **Line** | `%this line position %mode` | `linePosition(mode)` | `-100..+100` (`~6 ms` Fast / `~45 ms` Analog) | Line offset from center (`-100` left, `0` center, `+100` right) |
-| **Line** | `%this sees line` | `isOnLine()` | `boolean` (`~45 ms`) | `true` if any sensor detects the dark line |
-| **Line** | `%this sees intersection` | `isIntersection()` | `boolean` (`~45 ms`) | `true` if all 8 sensors detect black (`mask == 255`) |
-| **Line** | `%this binary pattern` | `readBitmask()` | `0..255` (`~45 ms`) | 8-bit line mask from 8 analog channels (auto-threshold) |
-| **Line** | `%this fast binary pattern` | `fastBitmask()` | `0..255` (`~6 ms`) | 8-bit line mask in a single I²C transaction |
-| **Channels** | `%this channel %channel value` | `readChannel(channel)` | `0..4095` (`~6 ms`) | Raw 12-bit ADC value for one channel (`0` white, `4095` black) |
+| **Line** | `%this line position %mode` | `linePosition(mode)` | `-100..+100` (`~1 ms` Fast / `~8 ms` Analog) | Line offset from center (`-100` left, `0` center, `+100` right) |
+| **Line** | `%this sees line` | `isOnLine()` | `boolean` (`~8 ms`) | `true` if any sensor detects the dark line |
+| **Line** | `%this sees intersection` | `isIntersection()` | `boolean` (`~8 ms`) | `true` if all 8 sensors detect black (`mask == 255`) |
+| **Line** | `%this binary pattern` | `readBitmask()` | `0..255` (`~8 ms`) | 8-bit line mask from 8 analog channels (auto-threshold) |
+| **Line** | `%this fast binary pattern` | `fastBitmask()` | `0..255` (`~0.9 ms`) | 8-bit line mask in a single I²C transaction |
+| **Channels** | `%this channel %channel value` | `readChannel(channel)` | `0..4095` (`~1 ms`) | Raw 12-bit ADC value for one channel (`0` white, `4095` black) |
 | **Configuration** | `set %this sensitivity to %value` | `setSensitivity(value)` | `void` (`0..255`, default `208`) | Sets phototransistor sensitivity (also tunes `Fast` mode threshold) |
 | **Configuration** | `set %this IR light %on` | `setIRLight(on)` | `void` (`ON`/`OFF`) | Turns IR LED illumination on or off (works identically on v1 & v2) |
 | **Configuration** | `set %this I2C address to %address` | `setAddress(address)` | `void` (`1..127`) | Sets target 7-bit I²C address in driver |
@@ -91,38 +91,38 @@ Sensors are available on all 4 EV3 input ports as `sensors.octoliner1`, `sensors
 
 | Method | Returns | Speed | Description |
 | :--- | :--- | :--- | :--- |
-| `readAllChannels()` | `number[]` | `~45 ms` | Reads all 8 raw 12-bit ADC channels (`0..4095`) into an array |
+| `readAllChannels()` | `number[]` | `~8 ms` | Reads all 8 raw 12-bit ADC channels (`0..4095`) into an array |
 | `lastChannels()` | `number[]` | `0 ms` | Returns cached channel values from the latest read (no I²C traffic) |
 | `lastBitmask()` | `number` | `0 ms` | Returns cached 8-bit mask (`0..255`, or `-1` on error) from the latest read |
 | `sensitivity()` | `number` | `0 ms` | Returns the currently configured sensitivity (`0..255`) |
 | `port()` | `number` | `0 ms` | Returns the EV3 input port number (`1..4`) |
-| `quickConnect(forceWake?)` | `number` | `~20–60 ms` | Quickly probes `82` / `42` / `66` and initializes the sensor |
+| `quickConnect(forceWake?)` | `number` | `~20–60 ms` | Quickly probes `82` / `42` / `66` (auto-selecting up to 100 kHz) and initializes the sensor |
 | `changeHardwareAddress(newAddr, saveToFlash?)` | `boolean` | `~150 ms` | Changes the sensor's hardware 7-bit I²C address (`8..119`) and optionally saves it to STM32 flash |
 | `restoreFactoryAddress()` | `boolean` | `~150 ms` | Restores factory 7-bit I²C address `42` (`0x2A`) in STM32 flash |
 
 ### Enums
 
 - **`OctolinerMode`**:
-  - `OctolinerMode.Fast` — single-transaction hardware digital read (`~6 ms`, ~155 Hz, 15 discrete steps).
-  - `OctolinerMode.Analog` — 8-channel 12-bit ADC read with continuous weighted center of gravity (`~45 ms`, 1-unit resolution).
+  - `OctolinerMode.Fast` — single-transaction hardware digital read (`~1 ms`, ~1000 Hz, 15 discrete steps).
+  - `OctolinerMode.Analog` — 8-channel 12-bit ADC read with continuous weighted center of gravity (`~8 ms`, ~125 Hz, 1-unit resolution).
 - **`OctolinerChannel`**: `Channel0` (far right) … `Channel3` (center right), `Channel4` (center left) … `Channel7` (far left).
 
 ### Usage Details
 
 #### Line Position (`linePosition`)
 ```typescript
-// Fast mode (default, ~6 ms / ~155 Hz, 15 steps)
+// Fast mode (default, ~1 ms / ~1000 Hz, 15 steps)
 let posFast = sensors.octoliner4.linePosition(OctolinerMode.Fast);
 
-// Smooth analog mode (~45 ms, 1-unit weighted CoG across 8x ADC)
+// Smooth analog mode (~8 ms / ~125 Hz, 1-unit weighted CoG across 8x ADC)
 let posSmooth = sensors.octoliner4.linePosition(OctolinerMode.Analog);
 ```
 Returns line offset from center in the range **`-100`** (left) through **`0`** (center) to **`+100`** (right). If the line is lost, retains the last known side (`-100` or `+100`).
 
 #### Binary Pattern & Cached Mask
 ```typescript
-let fastMask = sensors.octoliner4.fastBitmask(); // ~6 ms, single I2C read
-let analogMask = sensors.octoliner4.readBitmask(); // ~45 ms, auto-threshold 8x ADC
+let fastMask = sensors.octoliner4.fastBitmask(); // ~0.9 ms, single I2C read
+let analogMask = sensors.octoliner4.readBitmask(); // ~8 ms, auto-threshold 8x ADC
 let cachedMask = sensors.octoliner4.lastBitmask(); // 0 ms (from latest linePosition/Bitmask)
 ```
 8-bit mask (`1` = black/line, `0` = white/background): **bit 7 = channel 0 (right)**, **bit 0 = channel 7 (left)** — compatible with the official Amperka library.
@@ -137,7 +137,7 @@ if (sensors.octoliner4.isIntersection()) {
     // All 8 sensors see black (mask == 255)
 }
 ```
-> Inside a tight `6 ms` PID loop, prefer checking `sensors.octoliner4.lastBitmask()` (`=== 255` or `=== 0`) after `linePosition(OctolinerMode.Fast)` — it takes `0 ms` with no extra I²C read.
+> Inside a tight `~1 ms` PID loop, prefer checking `sensors.octoliner4.lastBitmask()` (`=== 255` or `=== 0`) after `linePosition(OctolinerMode.Fast)` — it takes `0 ms` with no extra I²C read.
 
 #### Reading Individual Analog Channels
 ```typescript
@@ -159,7 +159,7 @@ sensors.octoliner4.restoreFactoryAddress();   // restore factory address 42 in f
 
 ---
 
-## Example: High-Speed Proportional Line Follower (~155 Hz)
+## Example: High-Speed Proportional Line Follower (~1000 Hz)
 
 ```typescript
 const baseSpeed = 50;
@@ -174,7 +174,7 @@ while (true) {
 }
 ```
 
-> To keep the full `~6 ms` loop speed, avoid calling `brick.showString(...)` on every iteration — throttle screen updates to every 100–200 ms or disable them during competition runs.
+> To keep the full `~1 ms` loop speed, avoid calling `brick.showString(...)` on every iteration — throttle screen updates to every 100–200 ms or disable them during competition runs.
 
 ---
 
