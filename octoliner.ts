@@ -791,8 +791,8 @@ namespace sensors {
 
         private positionFromMask(mask: number): number {
             if (mask <= 0) {
-                // Line lost: maintain the last detected side
-                return this._lastPosition >= 0 ? 100 : -100;
+                // Line lost: keep the last known position (0 at startup -> straight forward, matches Amperka Octoliner)
+                return this._lastPosition;
             }
 
             let weightedSum = 0;
@@ -809,7 +809,7 @@ namespace sensors {
             }
 
             if (count === 0) {
-                return this._lastPosition >= 0 ? 100 : -100;
+                return this._lastPosition;
             }
 
             // Scale to -100 .. +100
@@ -999,7 +999,7 @@ namespace sensors {
             const state = this.classifyAnalog(vals);
 
             if (state <= 0) {
-                return this._lastPosition >= 0 ? 100 : -100;
+                return this._lastPosition;
             }
             if (state === 2) {
                 this._lastPosition = 0;
@@ -1020,7 +1020,7 @@ namespace sensors {
             }
 
             if (totalWeight <= 0) {
-                return this._lastPosition >= 0 ? 100 : -100;
+                return this._lastPosition;
             }
 
             const rawPos = Math.round((weightedSum / (totalWeight * 3.5)) * 100);
@@ -1031,7 +1031,7 @@ namespace sensors {
 
         /**
          * Returns line position relative to sensor center, from -100 (far left) to +100 (far right).
-         * 0 means line is directly centered. If line is completely lost, returns the last known side (-100 or +100).
+         * 0 means line is directly centered. If line is lost, keeps the last known position (0 at startup).
          * @param mode reading mode: Digital (single digital read) or Analog (smooth weighted 12-bit CoG), eg: OctolinerMode.Digital
          */
         //% blockId=octoliner_line_position

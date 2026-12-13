@@ -117,7 +117,7 @@ let posDigital = sensors.octoliner4.linePosition(OctolinerMode.Digital);
 // Smooth analog mode (~8 ms / ~125 Hz, 1-unit weighted CoG across 8x ADC)
 let posSmooth = sensors.octoliner4.linePosition(OctolinerMode.Analog);
 ```
-Returns line offset from center in the range **`-100`** (left) through **`0`** (center) to **`+100`** (right). If the line is lost, retains the last known side (`-100` or `+100`).
+Returns line offset from center in the range **`-100`** (left) through **`0`** (center) to **`+100`** (right). If the line is lost, retains the last known position (`0` at startup, matching the official Amperka library).
 
 #### Binary Pattern & Cached Mask
 ```typescript

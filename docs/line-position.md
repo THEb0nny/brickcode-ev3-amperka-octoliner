@@ -6,7 +6,7 @@ Get the detected line position relative to the center of the Octoliner sensor, f
 sensors.octoliner4.linePosition(OctolinerMode.Digital)
 ```
 
-When the line is centered under the sensor (channels `3` and `4`), `0` is returned. If the line is completely lost, the sensor returns the last known side (`-100` or `+100`).
+When the line is centered under the sensor (channels `3` and `4`), `0` is returned. If the line is lost, the sensor keeps the last known position (`0` at startup).
 
 ## Parameters
 
