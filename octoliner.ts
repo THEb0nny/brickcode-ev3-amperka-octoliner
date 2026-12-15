@@ -435,7 +435,7 @@ namespace sensors {
             this._blackRef = -1;
             if (this._wireAddress === OCTOLINER_I2C_ADDR || this._wireAddress === 66) {
                 if (this.changeHardwareAddress(OCTOLINER_EV3_SAFE_ADDR, true)) {
-                    control.dmesg(`Octoliner migrated to EV3-safe addr ${this._wireAddress} on port ${this.port()}`);
+                    control.dmesg(`fastI2c addr migrated to ${this._wireAddress} at port ${this._port}`);
                 }
             }
 
@@ -444,9 +444,9 @@ namespace sensors {
             // Verify communication with a test read
             if (this.probeWireAddress(this._wireAddress)) {
                 this._initialized = true;
-                control.dmesg(`Octoliner init success on port ${this.port()} at addr ${this._wireAddress}`);
+                control.dmesg(`sensor connected fastI2c=Octoliner addr=${this._wireAddress} at port ${this._port}`);
             } else {
-                control.dmesg(`Octoliner init ACK failed on port ${this.port()}`);
+                control.dmesg(`sensor not found for fastI2c=Octoliner at port ${this._port}`);
             }
         }
 
@@ -463,7 +463,7 @@ namespace sensors {
             }
             this._initAttemptTime = now;
 
-            control.dmesg(`Octoliner ensureInit on port ${this.port()}`);
+            control.dmesg(`fastI2c ensureInit Octoliner at port ${this._port}`);
             this.quickConnect(true);
         }
 
@@ -612,7 +612,7 @@ namespace sensors {
         //% this.fieldOptions.width=300
         //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/scan-address
         public scanAddress(): number {
-            control.dmesg(`Octoliner scanning I2C addresses on port ${this.port()}`);
+            control.dmesg(`fastI2c scanning addresses at port ${this._port}`);
 
             const quick = this.quickConnect(true);
             if (quick > 0) return quick;
@@ -620,7 +620,7 @@ namespace sensors {
             // Scan all 7-bit addresses (1..127)
             for (let addr = 1; addr < 128; addr++) {
                 if (this.probeWireAddress(addr)) {
-                    control.dmesg(`Octoliner found responding 7-bit address: ${addr}`);
+                    control.dmesg(`fastI2c found addr=${addr} at port ${this._port}`);
                     this._address = addr;
                     this._wireAddress = addr;
                     this.initHardware();
