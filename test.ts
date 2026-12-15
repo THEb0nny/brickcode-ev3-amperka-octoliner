@@ -1,4 +1,4 @@
-// === OCTOLINER FAST I2C BENCHMARK & LIVE TEST ===
+// === OCTOLINER DIRECT I2C BENCHMARK & LIVE TEST ===
 // Automatically finds Octoliner on Ports 1..4 (without touching LEGO/NXT ports),
 // runs a zero-UI 100 kHz benchmark (Digital / Mask / Analog / CH0 + freshness check),
 // then enters live monitor starting in ANLG mode showing all 8 raw channels.

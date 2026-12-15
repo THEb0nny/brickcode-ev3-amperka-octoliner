@@ -70,7 +70,7 @@ namespace sensors {
     const ANALOG_MMAP_SIZE = 5172;
 
     //% fixedInstances
-    export class OctolinerSensor extends internal.FastI2cSensor {
+    export class OctolinerSensor extends internal.DirectI2cSensor {
         private _analogMM: MMap;
         private _analogChecked: boolean;
         private _initialized: boolean;
@@ -93,7 +93,7 @@ namespace sensors {
         private _anlgMin: number;
         private _anlgSpread: number;
 
-        // Pre-allocated buffers for zero-allocation FastI2cSensor transactions
+        // Pre-allocated buffers for zero-allocation DirectI2cSensor transactions
         private readonly _cmd1: Buffer;
         private readonly _cmd2: Buffer;
         private readonly _cmd3: Buffer;
@@ -153,26 +153,26 @@ namespace sensors {
         }
 
         /**
-         * Returns FastI2cSensor status string for diagnostics ("FAST:100k" or "NO_MEM").
+         * Returns DirectI2cSensor status string for diagnostics ("DIRECT:100k" or "NO_MEM").
          */
         public tstStatus(): string {
-            const ok = this.fastI2cInit();
+            const ok = this.directI2cInit();
             const st = this.getStats();
-            return ok && st.hwAvailable ? `FAST:${st.freqKhz}k` : "NO_MEM";
+            return ok && st.hwAvailable ? `DIRECT:${st.freqKhz}k` : "NO_MEM";
         }
 
         /**
-         * Ensures the fast I2C bus is initialized on this port.
+         * Ensures the direct I2C bus is initialized on this port.
          */
         public recoverBus(wireAddr: number = -1): boolean {
-            return this.fastI2cInit();
+            return this.directI2cInit();
         }
 
         /**
          * Returns current bus status / stretch counters for diagnostics.
          */
         public busPins(): string {
-            if (!this.fastI2cInit()) return "NO_MEM";
+            if (!this.directI2cInit()) return "NO_MEM";
             const st = this.getStats();
             return `${st.freqKhz}k:${st.okCount}/${st.nackCount}`;
         }
@@ -192,12 +192,12 @@ namespace sensors {
         }
 
         /**
-         * Executes an I2C command against STM32 i2cio-firmware via FastI2cBus:
+         * Executes an I2C command against STM32 i2cio-firmware via DirectI2cSensor:
          * - Write phase ends in a real STOP condition so STM32 triggers STOPF -> prepareAnswer().
          * - Read phase runs as a separate read transaction (NOT Repeated START) with NACK + STOP.
          */
         private fastTransfer(addr: number, writeBuf: Buffer, readBuf: Buffer): boolean {
-            if (!this.fastI2cInit()) {
+            if (!this.directI2cInit()) {
                 this._lastIoctlResult = -3;
                 this._lastStatus = 0xE0;
                 return false;
@@ -330,7 +330,7 @@ namespace sensors {
         }
 
         /**
-         * Probes a specific 7-bit I2C address via FastI2cBus.
+         * Probes a specific 7-bit I2C address via DirectI2cSensor.
          * Verifies STM32 i2cio-firmware via CMD_SAY_SLOT ("slot") or two consistent non-zero UID reads.
          */
         private probeWireAddress(addr: number): boolean {
@@ -383,7 +383,7 @@ namespace sensors {
         public changeHardwareAddress(newAddr: number, saveToFlash: boolean = true): boolean {
             const target = newAddr & 0x7F;
             if (target < 8 || target > 119) return false;
-            this.fastI2cInit();
+            this.directI2cInit();
             const oldAddr = this._wireAddress & 0x7F;
             if (oldAddr === target) {
                 return this.probeWireAddress(target);
@@ -435,7 +435,7 @@ namespace sensors {
             this._blackRef = -1;
             if (this._wireAddress === OCTOLINER_I2C_ADDR || this._wireAddress === 66) {
                 if (this.changeHardwareAddress(OCTOLINER_EV3_SAFE_ADDR, true)) {
-                    control.dmesg(`fastI2c addr migrated to ${this._wireAddress} at port ${this._port}`);
+                    control.dmesg(`directI2c addr migrated to ${this._wireAddress} at port ${this._port}`);
                 }
             }
 
@@ -444,9 +444,9 @@ namespace sensors {
             // Verify communication with a test read
             if (this.probeWireAddress(this._wireAddress)) {
                 this._initialized = true;
-                control.dmesg(`sensor connected fastI2c=Octoliner addr=${this._wireAddress} at port ${this._port}`);
+                control.dmesg(`sensor connected directI2c=Octoliner addr=${this._wireAddress} at port ${this._port}`);
             } else {
-                control.dmesg(`sensor not found for fastI2c=Octoliner at port ${this._port}`);
+                control.dmesg(`sensor not found for directI2c=Octoliner at port ${this._port}`);
             }
         }
 
@@ -455,7 +455,7 @@ namespace sensors {
          */
         private ensureInit() {
             if (this._initialized) return;
-            if (!this.fastI2cInit()) return;
+            if (!this.directI2cInit()) return;
 
             const now = control.millis();
             if (this._initAttemptTime !== 0 && (now - this._initAttemptTime) < 300) {
@@ -463,7 +463,7 @@ namespace sensors {
             }
             this._initAttemptTime = now;
 
-            control.dmesg(`fastI2c ensureInit Octoliner at port ${this._port}`);
+            control.dmesg(`directI2c ensureInit Octoliner at port ${this._port}`);
             this.quickConnect(true);
         }
 
@@ -566,7 +566,7 @@ namespace sensors {
          * Returns the responding address or -1 if none found.
          */
         public quickConnect(forceWake: boolean = true): number {
-            if (!this.fastI2cInit()) return -1;
+            if (!this.directI2cInit()) return -1;
             const cur = this._wireAddress & 0x7F;
             const quickAddrs = [cur, OCTOLINER_EV3_SAFE_ADDR, OCTOLINER_I2C_ADDR, 66];
             const freqs = [100, 80, 65, 50, 40, 33, 25, 20, 10];
@@ -612,7 +612,7 @@ namespace sensors {
         //% this.fieldOptions.width=300
         //% help=github:THEb0nny/brickcode-ev3-amperka-octoliner/docs/scan-address
         public scanAddress(): number {
-            control.dmesg(`fastI2c scanning addresses at port ${this._port}`);
+            control.dmesg(`directI2c scanning addresses at port ${this._port}`);
 
             const quick = this.quickConnect(true);
             if (quick > 0) return quick;
@@ -620,7 +620,7 @@ namespace sensors {
             // Scan all 7-bit addresses (1..127)
             for (let addr = 1; addr < 128; addr++) {
                 if (this.probeWireAddress(addr)) {
-                    control.dmesg(`fastI2c found addr=${addr} at port ${this._port}`);
+                    control.dmesg(`directI2c found addr=${addr} at port ${this._port}`);
                     this._address = addr;
                     this._wireAddress = addr;
                     this.initHardware();
@@ -631,7 +631,7 @@ namespace sensors {
         }
 
         /**
-         * Returns diagnostic string showing wire address, ok/nack counts, FastI2c duration (us), and raw bytes.
+         * Returns diagnostic string showing wire address, ok/nack counts, DirectI2c duration (us), and raw bytes.
          */
         public debugInfo(): string {
             const st = this.getStats();
@@ -642,11 +642,11 @@ namespace sensors {
         }
 
         /**
-         * Raw FastI2cSensor probe. Pass cmd1 < 0 for 0-argument commands.
+         * Raw DirectI2cSensor probe. Pass cmd1 < 0 for 0-argument commands.
          * Returns "b0,b1,b2,b3" on ACK, or diagnostic code ("NACK_W", "NACK_R", "NO_MEM", "ERR").
          */
         public rawProbe(wireAddr: number, cmd0: number = 0x0C, cmd1: number = 4, forceWake: boolean = true): string {
-            if (!this.fastI2cInit()) return "NO_MEM";
+            if (!this.directI2cInit()) return "NO_MEM";
             this._lastStatus = 0;
             let wrBuf: Buffer;
             if (cmd1 < 0) {
@@ -674,13 +674,13 @@ namespace sensors {
         }
 
         /**
-         * Direct hardware initialization attempt via FastI2cBus.
+         * Direct hardware initialization attempt via DirectI2cSensor.
          * If the device ACKs, the red PWM LED lights up!
          * @param wireAddr 7-bit address (default is current _wireAddress)
          */
         public testLed(wireAddr: number = -1) {
             const addr = wireAddr < 0 ? this._wireAddress : wireAddr;
-            this.fastI2cInit();
+            this.directI2cInit();
             this.configureHardware(addr);
         }
 
@@ -794,7 +794,7 @@ namespace sensors {
         }
 
         /**
-         * Reads all 8 line sensors in a SINGLE hardware I2C transaction via FastI2cBus
+         * Reads all 8 line sensors in a SINGLE hardware I2C transaction via DirectI2cSensor
          * and STM32 CMD_DIGITAL_READ (0x08). Returns 0..255 mask (bit 7 = ch 0 .. bit 0 = ch 7),
          * or -1 on I2C failure. Tune black/white switching level via setSensitivity().
          */
