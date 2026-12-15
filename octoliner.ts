@@ -455,8 +455,8 @@ namespace sensors {
          */
         private ensureInit() {
             if (this._initialized) return;
+            if (!this.fastI2cInit()) return;
 
-            this.fastI2cInit();
             const now = control.millis();
             if (this._initAttemptTime !== 0 && (now - this._initAttemptTime) < 300) {
                 return;
