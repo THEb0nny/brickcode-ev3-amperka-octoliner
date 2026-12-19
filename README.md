@@ -2,6 +2,8 @@
 
 An extension for **BrickCode (MakeCode) for LEGO® MINDSTORMS® EV3** adding support for the **Amperka Octoliner (v1 and v2 / AMP-B133)** 8-channel IR line-following sensor on any EV3 input port (**1, 2, 3, or 4**).
 
+**Where to buy:** [amperka.ru](https://amperka.ru/product/zelo-follow-line-sensor) · [amperka.com](https://amperka.com/modules/octoliner)
+
 ## Features
 
 - **Two line-position reading modes** in a single `linePosition(mode)` block:

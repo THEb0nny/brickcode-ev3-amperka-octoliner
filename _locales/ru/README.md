@@ -2,6 +2,8 @@
 
 Расширение для **BrickCode (MakeCode) for LEGO® MINDSTORMS® EV3**, добавляющее поддержку 8-канального ИК-датчика линии **Амперка «Октолайнер» (Octoliner v1 и v2 / AMP-B133)** на любом из входных портов EV3 (**1, 2, 3 или 4**).
 
+**Где купить:** [amperka.ru](https://amperka.ru/product/zelo-follow-line-sensor) · [amperka.com](https://amperka.com/modules/octoliner)
+
 ## Возможности
 
 - **Два режима чтения позиции линии** в одном блоке `linePosition(mode)`:
